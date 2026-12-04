@@ -340,7 +340,14 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             quick = self.get_box_by_name("box_anomaly_interception_quick_battle_feature")  # 快速战斗可用性判定区域。
             if quick is not None and self.is_feature_enabled(quick):  # 快速战斗可用。
                 self._select_anomaly_team_if_configured()  # 按配置选择队伍。
-                self.click_box(quick, after_sleep=2)  # 点击快速战斗并等待结算。
+                self.click_box(quick, after_sleep=2)  # 点击每周快速战斗，弹出次数选择弹窗。
+                # 异常个体拦截战的次数弹窗比通用快速战斗弹窗高 60px：顶部图标上移、MAX 下移约 30px，
+                # 默认纵向搜索范围仅 ±0.2% 屏高，扩大范围以兼容两种布局。
+                self.wait_feature("custom_quick_battle_page", vertical_variance=0.03, time_out=10, raise_if_not_found=True)  # 等待次数选择弹窗出现。
+                max_btn = self.find_one("custom_quick_battle_max", vertical_variance=0.03, threshold=0.75)  # 识别「MAX」按钮。
+                if max_btn is not None:  # 识别到「MAX」按钮。
+                    self.click_box(max_btn, after_sleep=1)  # 点击「MAX」选择全部剩余次数。
+                self.click_box("box_custom_quick_battle_start", after_sleep=1)  # 点击「进行战斗」开始扫荡。
                 self._wait_interception_battle("anomaly_interception_team_select_page")  # 战斗等待并确认回到本页。
                 continue  # 结算后仍有次数，进入下一轮判定。
             if self.config.get("只进行快速战斗"):  # 快速战斗不可用且只进行快速战斗。

@@ -1741,11 +1741,12 @@ class TestArkTaskInterception(_DebugOffTestCase):
         back_mock.assert_called_once_with("ark")  # 从异常个体标签页直接返回方舟。
 
     def test_anomaly_flow_quick_then_quick_only_ends(self):
-        """异常个体：入口动画容忍判为可用→首轮快速战斗→次轮不可快速且只进行快速战斗→结束返回方舟（不点普通战斗）。"""
+        """异常个体：入口动画容忍判为可用→首轮快速战斗拉满次数并开始→次轮不可快速且只进行快速战斗→结束返回方舟（不点普通战斗）。"""
         self.task.config["异常拦截战"] = True
         self.task.config["只进行快速战斗"] = True
         enter = Box(3, 3, 10, 10, confidence=1, name="box_anomaly_interception_battle_enter")
         quick = Box(4, 4, 10, 10, confidence=1, name="box_anomaly_interception_quick_battle_feature")
+        max_btn = Box(5, 5, 10, 10, confidence=1, name="custom_quick_battle_max")
         with patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "get_box_by_name", side_effect=[enter, quick, quick]), \
                 patch.object(self.task, "wait_until", return_value=True) as wait_mock, \
@@ -1753,15 +1754,42 @@ class TestArkTaskInterception(_DebugOffTestCase):
                 patch.object(self.task, "_match_anomaly_boss"), \
                 patch.object(self.task, "transition"), \
                 patch.object(self.task, "_select_anomaly_team_if_configured") as team_mock, \
+                patch.object(self.task, "wait_feature") as page_mock, \
+                patch.object(self.task, "find_one", return_value=max_btn) as find_mock, \
                 patch.object(self.task, "click_box") as click_mock, \
                 patch.object(self.task, "_wait_interception_battle") as battle_mock, \
                 patch.object(self.task, "_back_through_screens") as back_mock:
             self.task._do_anomaly_interception()
         wait_mock.assert_called_once()  # 入口动画容忍轮询判为可用后进入流程。
         team_mock.assert_called_once()  # 快速战斗前只选一次队伍。
-        assert_called_once_semantic(click_mock, quick)  # 仅快速战斗被点击。
+        assert_called_once_semantic(page_mock, "custom_quick_battle_page", raise_if_not_found=True, vertical_variance=0.03)  # 等待次数选择弹窗。
+        assert_called_once_semantic(find_mock, "custom_quick_battle_max", vertical_variance=0.03, threshold=0.75)  # 识别拉满次数按钮。
+        self.assertEqual([quick, max_btn, "box_custom_quick_battle_start"],
+                         [c.args[0] for c in click_mock.call_args_list])  # 快速战斗→拉满→开始。
         battle_mock.assert_called_once_with("anomaly_interception_team_select_page")  # 战斗等待回到队伍选择界面。
         back_mock.assert_called_once_with("anomaly_interception_page", "ark")  # 逐级返回方舟。
+
+    def test_anomaly_flow_quick_battle_without_max_still_starts(self):
+        """异常个体：次数弹窗未识别到 MAX 时按默认次数直接开始快速战斗。"""
+        self.task.config["异常拦截战"] = True
+        self.task.config["只进行快速战斗"] = True
+        enter = Box(3, 3, 10, 10, confidence=1, name="box_anomaly_interception_battle_enter")
+        quick = Box(4, 4, 10, 10, confidence=1, name="box_anomaly_interception_quick_battle_feature")
+        with patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "get_box_by_name", side_effect=[enter, quick, quick]), \
+                patch.object(self.task, "wait_until", return_value=True), \
+                patch.object(self.task, "is_feature_enabled", side_effect=[True, False]), \
+                patch.object(self.task, "_match_anomaly_boss"), \
+                patch.object(self.task, "transition"), \
+                patch.object(self.task, "_select_anomaly_team_if_configured"), \
+                patch.object(self.task, "wait_feature"), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "click_box") as click_mock, \
+                patch.object(self.task, "_wait_interception_battle"), \
+                patch.object(self.task, "_back_through_screens"):
+            self.task._do_anomaly_interception()
+        self.assertEqual([quick, "box_custom_quick_battle_start"],
+                         [c.args[0] for c in click_mock.call_args_list])  # 未识别到 MAX 时只点快速战斗与开始。
 
     def test_select_anomaly_team_disabled_uses_team1_noop(self):
         self.task.config["异常拦截队伍配置"] = False
