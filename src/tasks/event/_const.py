@@ -18,7 +18,7 @@ _MENU_BAND_BOXES = (
     "box_event_menu_band_small",  # 小活动主页四周文字按钮区（挑战/任务/商店/记录保管所 + ENTER）。
 )
 
-_MAX_CARDS = 10  # 列表最多遍历的滚动位置数（卡片数不定，用带上限的循环防死循环）。
+_MAX_CARDS = 10  # 列表最多扫描的屏数（卡片数不定，用带上限的循环防死循环）。
 
 # 列表滚动手势与到底判据常量（实机按滚动步长精确性微调）。
 _SCROLL_SWIPE_DURATION = 2  # 滚动手势 duration 参数（swipe 步数 = duration/100，与框架 pynput/post_message 同口径；2 即 1 步快速甩动）。

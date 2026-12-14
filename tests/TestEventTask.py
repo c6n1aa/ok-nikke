@@ -73,6 +73,14 @@ class TestEventTask(_DebugOffTestCase):
         feature_patcher.start()
         self.addCleanup(feature_patcher.stop)
 
+    def _list_nav(self, scroll_down=False):
+        """列表导航三件套（进列表页 / 回顶 / 下滚一屏）的 mock：列表遍历用例统一替换，避免触碰真实界面操作。
+
+        scroll_down 即「下滚一屏是否生效」：False 表示当前屏就是列表最后屏。
+        """
+        return {'_enter_event_list': MagicMock(), '_scroll_list_to_top': MagicMock(),
+                '_scroll_list_down': MagicMock(return_value=scroll_down)}
+
     def test_config_defaults(self):
         from src.tasks.event._const import _LEGACY_DONE_KEY
         self.assertEqual('活动', self.task.name)
@@ -224,7 +232,7 @@ class TestEventTask(_DebugOffTestCase):
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
         row = Box(10, 10, 20, 20, confidence=1, name='row')
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', return_value=True), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', side_effect=[row, None]), \
                 patch.object(self.task, '_enter_and_probe', return_value=True) as probe_mock, \
                 patch.object(self.task, '_recover_to_lobby', return_value=True):
@@ -236,7 +244,7 @@ class TestEventTask(_DebugOffTestCase):
         # 全部位置都没匹配到卡片（保底包过期/活动未上架）：告警 + 按本日已处理落盘，避免每次运行空扫列表。
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', side_effect=[True, False]), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', return_value=None), \
                 patch.object(self.task, '_enter_and_probe', side_effect=AssertionError('未匹配不应进入')), \
                 patch.object(self.task, 'log_warning') as warn_mock:
@@ -252,7 +260,7 @@ class TestEventTask(_DebugOffTestCase):
         row = Box(10, 10, 20, 20, confidence=1, name='row')
         self.task.mark_done(event_done_key(event_identity('done')), 'day')
         with patch.object(self.task, '_pending_events', return_value=[done_event, todo_event]), \
-                patch.object(self.task, '_reposition_list', return_value=True), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', side_effect=[row, None]) as find_mock, \
                 patch.object(self.task, '_enter_and_probe', return_value=True) as probe_mock, \
                 patch.object(self.task, '_recover_to_lobby', return_value=True):
@@ -272,7 +280,7 @@ class TestEventTask(_DebugOffTestCase):
             return True
 
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', return_value=True), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', side_effect=[row, None]), \
                 patch.object(self.task, '_enter_and_probe', side_effect=probe), \
                 patch.object(self.task, '_recover_to_lobby', return_value=True):
@@ -483,7 +491,7 @@ class TestEventTask(_DebugOffTestCase):
         # 全部位置都没匹配到卡片（保底包过期/活动未上架）：遍历后打一条汇总告警便于排查。
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', side_effect=[True, False]), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', return_value=None), \
                 patch.object(self.task, '_enter_and_probe', side_effect=AssertionError('未匹配不应进入')), \
                 patch.object(self.task, 'log_warning') as warn_mock:
@@ -533,20 +541,40 @@ class TestEventTask(_DebugOffTestCase):
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
         row = Box(10, 10, 20, 20, confidence=1, name='row')
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', return_value=True), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', side_effect=[row, None]), \
                 patch.object(self.task, '_enter_and_probe') as probe_mock, \
                 patch.object(self.task, '_recover_to_lobby', return_value=True):
             self.task._process_event_list()
-        probe_mock.assert_called_once_with(row)  # 第一个位置命中一次，第二个位置未命中即退出。
+        probe_mock.assert_called_once_with(row)  # 第一屏命中即进入一次，命中后不再扫。
 
     def test_process_event_list_stops_when_list_hits_bottom(self):
+        # 列表只有一屏（下滚即到底）：这一屏仍要扫描，扫完不再下滚、也不进入任何卡片。
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
+        nav = self._list_nav()
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', return_value=False), \
-                patch.object(self.task, '_find_event_row', side_effect=AssertionError('到底后不应再定位活动')) as find_mock:
+                patch.multiple(self.task, **nav), \
+                patch.object(self.task, '_find_event_row', return_value=None) as find_mock, \
+                patch.object(self.task, '_enter_and_probe', side_effect=AssertionError('未匹配不应进入')):
             self.task._process_event_list()
-        find_mock.assert_not_called()  # 进入列表即到底，直接退出遍历。
+        find_mock.assert_called_once()  # 到底那一屏也要扫（漏扫它就是「卡片在底部却报未匹配」的成因）。
+        nav['_scroll_list_down'].assert_called_once_with(1)  # 扫完一屏才试下滚，下滚失败即结束遍历。
+
+    def test_process_event_list_scans_bottom_screen_matched_after_scroll(self):
+        # 卡片只在列表最后一屏可见：下滚到底的那一屏必须被扫描并进入（回归：旧实现滚不满目标步数就退出，跳过最后一屏）。
+        event = _fake_event('key1', '活动A', 'https://cdn/x.png')
+        row = Box(10, 10, 20, 20, confidence=1, name='row')
+        nav = self._list_nav(scroll_down=False)  # 第二屏即最后一屏：只允许下滚成功一次。
+        nav['_scroll_list_down'].side_effect = [True, False]
+        with patch.object(self.task, '_pending_events', return_value=[event]), \
+                patch.multiple(self.task, **nav), \
+                patch.object(self.task, '_find_event_row', side_effect=[None, row]) as find_mock, \
+                patch.object(self.task, '_enter_and_probe', return_value=True) as probe_mock, \
+                patch.object(self.task, '_recover_to_lobby', return_value=True):
+            self.task._process_event_list()
+        self.assertEqual(2, find_mock.call_count)  # 第一屏未命中，下滚后最后一屏命中。
+        probe_mock.assert_called_once_with(row)  # 到底那屏的卡片照样进入处理。
+        self.assertTrue(self.task.is_done(event_done_key(event_identity('key1')), 'day'))
 
     def test_enter_and_probe_event_runs_subflows(self):
         row = Box(10, 10, 20, 20, confidence=1, name='row')
@@ -595,7 +623,7 @@ class TestEventTask(_DebugOffTestCase):
             seen['key'] = self.task._current_event.key  # 处理中应能取到当前活动。
 
         with patch.object(self.task, '_pending_events', return_value=[event]), \
-                patch.object(self.task, '_reposition_list', return_value=True), \
+                patch.multiple(self.task, **self._list_nav()), \
                 patch.object(self.task, '_find_event_row', side_effect=[row, None]), \
                 patch.object(self.task, '_enter_and_probe', side_effect=probe), \
                 patch.object(self.task, '_recover_to_lobby', return_value=True):
