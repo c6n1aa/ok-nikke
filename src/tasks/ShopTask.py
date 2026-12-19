@@ -86,6 +86,7 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
     def __init__(self, *args, **kwargs):  # 初始化任务元数据与配置。
         super().__init__(*args, **kwargs)  # 必须先调用父类初始化。
         self._recycling_template_cache = {}  # 废铁图标模板缩放缓存（路径+缩放比 -> 缩放后矩阵）。
+        self._purchase_pending = False
         self.name = "商店"  # 任务显示名称。
         self.description = "自动购买普通/竞技场/废铁商店商品。"  # 任务说明。
         self.default_config.update({  # 子任务专属设置，独立持久化到 configs/。
@@ -171,6 +172,18 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
         except ValueError:  # 特征缺失。
             return False  # 视为未命中。
 
+    def _purchase_result(self, cell):
+        if self._hit_no_currency():
+            return "insufficient"
+        if self.find_one("shop_buy_confirm", box=self.get_box_by_name("box_shop_buy_confirm")) is not None:
+            return None
+        if self.ocr(x=1 / 3, y=0.6, to_x=2 / 3, to_y=1,
+                    match=[self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN, self._CLICK_TO_PROCEED_PATTERN]):
+            return "reward"
+        if self._is_sold_out(cell) and self.is_screen("shop"):
+            return "sold"
+        return None
+
     def _buy_cell(self, confirm_feature, row=None, col=None, box=None):  # 点击格子并完成购买确认，返回 True 成功 / False 资金不足。
         if box is not None:  # 布局无关商品（废铁扫描反推的任意卡片框）。
             cx, cy = box.x + box.width // 2, box.y + box.height // 2  # 卡片中心坐标。
@@ -189,15 +202,22 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
         max_box = self.find_one("shop_buy_max", box=self.get_box_by_name("box_shop_buy_max"))  # 单帧查询，不轮询。
         if max_box is not None:  # 存在 MAX 按钮才点击，置数量为上限。
             self.click_box(max_box, after_sleep=0.5)  # 点最大购买。
-        self.click_box(confirm_box, after_sleep=0.5)  # 点击已确认存在的确认按钮完成购买。
-        # 「资金不足」是亚秒级瞬态 toast；框架默认 settle 要求持续命中 1 秒以上，
-        # 会像赛季横幅一样「每帧命中却不返回」直至超时，把购买误判成成功，必须 settle_time=0。
-        if self.wait_until(self._hit_no_currency, time_out=2, settle_time=0):  # OCR 命中资金不足提示。
+        self._purchase_pending = True
+        self.click_box(confirm_box, after_sleep=0.1)
+        cell = box if box is not None else self._cell_box(row, col)
+        result = self._wait_outcome(lambda: self._purchase_result(cell), time_out=5, interval=0.1,
+                                    stable=0.35, immediate=("insufficient", "reward"))
+        if result is None:
+            raise WaitFailedException("购买结果待核实，停止当前商店购买")
+        if result == "insufficient":
+            self._purchase_pending = False
             self.log_warning("资金不足，停止当前商店购买。")  # 记录资金不足。
             # 关闭购买道具弹窗才算结束：在 box_shop_buy_close 区域内找到 shop_buy_close 关闭按钮并点击。
             self.wait_click_feature("shop_buy_close", box=self.get_box_by_name("box_shop_buy_close"), time_out=3, raise_if_not_found=True, after_sleep=1)
             return False  # 返回失败，调用方据此停止当前商店。
-        self.dismiss_all_popups(time_out=3, wait_for_popup=True)  # 清购买成功后的遮罩弹窗；出现即秒关，不出现也不长时间等待。
+        if result == "reward" and not self.dismiss_all_popups(time_out=3, wait_for_popup=True):
+            raise WaitFailedException("购买奖励遮罩未确认关闭")
+        self._purchase_pending = False
         self.next_frame()  # 刷新一帧，确保后续读取的是购买后的最新画面。
         return True  # 返回购买成功。
 
@@ -205,7 +225,8 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
 
     def _do_general_shop(self):  # 普通商店：第一格未售罄则购买；购买/售罄后还有免费刷新机会则刷新再买，否则跳过。
         if not self._is_sold_out(self._cell_box(1, 1)):  # 第一格商品未售罄。
-            self._buy_cell("shop_buy_confirm", row=1, col=1)  # 购买第一列第 1 格商品。
+            if not self._buy_cell("shop_buy_confirm", row=1, col=1):
+                return  # 购买第一列第 1 格商品。
         # 免费刷新机会用基类 is_feature_enabled 在 box_shop_general_free 区域做色彩判态：彩色高亮=有免费刷新，灰白=无。
         try:  # coco 特征可能缺失（含无帧瞬态，get_box_by_name 统一抛 ValueError）。
             free_box = self.get_box_by_name("box_shop_general_free")  # 免费刷新标志标注区域（已按当前分辨率缩放）。
@@ -393,12 +414,18 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
         )
 
     def _combined_shop_step(self):  # 合并子流程：一次进店，按 普通→竞技场→废铁 顺序连续处理开启的商店后统一退出。
+        if getattr(self, "_purchase_pending", False):
+            self._exit_to_lobby()
+            return
         self._enter_general_shop()  # 进入普通商店。
         if self.config.get("普通商店") and not self.is_done("shop_general", "day"):  # 普通商店开启且本日未完成。
             try:  # 单家失败不中断整体流程。
                 self._do_general_shop()  # 执行普通商店购买。
                 self.mark_done("shop_general", "day")  # 成功才标记本日已完成。
             except WaitFailedException as e:  # 普通商店购买失败。
+                if self._purchase_pending:
+                    self._report_result("普通商店", "待核实")
+                    raise
                 self.log_warning(f"普通商店失败，跳过：{e}")  # 记录失败并继续后续商店。
         if self.config.get("竞技场商店") and not self.is_done("shop_arena", "day"):  # 竞技场商店开启且本日未完成。
             try:  # 单家失败不中断整体流程。
@@ -406,6 +433,9 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
                 self._do_arena_shop()  # 执行竞技场购买。
                 self.mark_done("shop_arena", "day")  # 成功才标记本日已完成。
             except WaitFailedException as e:  # 竞技场购买失败。
+                if self._purchase_pending:
+                    self._report_result("竞技场商店", "待核实")
+                    raise
                 self.log_warning(f"竞技场商店失败，跳过：{e}")  # 记录失败并继续后续商店。
         if self.config.get("废铁商店") and not self.is_done("shop_recycling", "week"):  # 废铁商店开启且本周未完成。
             try:  # 单家失败不中断整体流程。
@@ -413,6 +443,9 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
                 self._do_recycling_shop()  # 执行废铁购买。
                 self.mark_done("shop_recycling", "week")  # 成功才标记本周已完成。
             except WaitFailedException as e:  # 废铁购买失败。
+                if self._purchase_pending:
+                    self._report_result("废铁商店", "待核实")
+                    raise
                 self.log_warning(f"废铁商店失败，跳过：{e}")  # 记录失败并继续后续商店。
         self._exit_to_lobby()  # 统一退出回大厅。
 
@@ -426,5 +459,7 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
         if not self._has_pending_shops():  # 没有开启且未完成的商店。
             self.log_info("开启的商店均已完成，跳过。")  # 记录跳过。
             return  # 结束本次执行。
-        self.try_step(self._combined_shop_step, name="商店", raise_on_fail=False)  # 合并子流程：进店→连续切换→统一退出，失败不中断。
-        self.log_info("商店任务完成。")  # 记录任务完成。
+        self._purchase_pending = False
+        success = self.try_step(self._combined_shop_step, name="商店", raise_on_fail=False)  # 合并子流程：进店→连续切换→统一退出，失败不中断。
+        if not self._purchase_pending:
+            self._report_result("商店", "已完成" if success and not self._has_pending_shops() else "执行失败")  # 记录任务完成。

@@ -54,6 +54,8 @@ class TestEventStageFixtures(unittest.TestCase):
         '07': ['1-01'],  # 锁定页：编号位被 ACCESS/DENIED 占据，只有首关带装饰箭头的编号。
         '08': [f'1-{index:02d}' for index in range(5, 10)],  # 1-05 ~ 1-09（1-09 是当前进度关）。
         '09': [f'1-{index:02d}' for index in range(3, 7)],  # 实机 0.78 截图：1-03 ~ 1-06（蛇形左右两列）。
+        '10': [f'1-{index:02d}' for index in range(5, 13)],  # ROUND 表格，数字 7 整块漏检。
+        '21': ['1-09', '1-10', '1-11'],  # 1980×1114，首行装饰和编号分开。
     }
 
     def test_list_layer_yields_selectable_rows(self):
@@ -108,6 +110,18 @@ class TestEventStageFixtures(unittest.TestCase):
         for row in rows:
             self.assertLess(row.box[2] - row.box[0], data['list_box'][2] / 2)
 
+    def test_missing_round_uses_number_column_for_sweep(self):
+        rows, _ = _parse('10', 'list')
+        target = es.find_stage(rows, '1-07')
+        self.assertEqual(es.SOURCE_SEQUENCE, target.source)
+        left, top, right, bottom = target.box
+        self.assertAlmostEqual(1032, (left + right) / 2, delta=8)
+        self.assertAlmostEqual(684, (top + bottom) / 2, delta=8)
+
+    def test_decorated_numbers_survive_misread_prefix(self):
+        rows, _ = _parse('21', 'full')
+        self.assertEqual(self.LIST_EXPECTED['21'], [row.stage_id for row in rows])
+
     def test_find_stage_locates_sweep_target(self):
         # 扫荡目标定位：按编号找到行（供点该行 → 关卡详情页快速战斗）；表外编号直接判空。
         rows, _ = _parse('01', 'list')
@@ -122,6 +136,10 @@ class TestEventStageBlocks(unittest.TestCase):
     def test_stage_id_variants(self):
         cases = {
             'EVENT V1-06': ['1-06'],
+            'Eoent1-11': ['1-11'],
+            'Bvent １ — ０７': ['1-07'],
+            '1-S EVENT': ['1-05'],
+            'ROUND 7': ['1-07'],
             'EVENT V1O6': ['1-06'],  # O 读成 0。
             'EVENT V1-O8': ['1-08'],  # 多一个分隔符。
             'EVENT V 1=1O': ['1-10'],  # = 当分隔符 + 尾位 O。
@@ -148,6 +166,39 @@ class TestEventStageBlocks(unittest.TestCase):
         }
         for text, expected in cases.items():
             self.assertEqual(expected, es.stage_id_candidates(text), text)
+
+    def test_first_stage_does_not_click_header_counter(self):
+        blocks = [_block('2', y=80), _block('加成奖励妮姬', y=180),
+                  _block('1', x=1500, y=182, score=0.99), _block('event', y=380),
+                  _block('1-1', y=412, score=0.81)]
+        rows = es.parse(blocks)
+        self.assertEqual(['1-01'], [row.stage_id for row in rows])
+        self.assertEqual(432, (rows[0].box[1] + rows[0].box[3]) / 2)
+
+    def test_partial_and_decorative_blocks_cannot_create_a_stage(self):
+        for text in ('PI', 'I.M.R', '1.M.R.', 'の-1-', '-1-', '1-', '1- EVENT', '1-SCORE'):
+            self.assertEqual([], es.stage_id_candidates(text), text)
+
+    def test_missed_numbers_require_aligned_repeated_labels(self):
+        numbers = [_block('5', y=400), _block('6', y=520), _block('9', y=880), _block('10', y=1000)]
+        labels = [_block('Team Name', x=1300, y=y) for y in (520, 640, 760, 880)]
+        rows = es.parse(numbers + labels)
+        self.assertEqual([f'1-{i:02d}' for i in range(5, 11)], [r.stage_id for r in rows])
+        self.assertEqual([es.SOURCE_SEQUENCE] * 2, [r.source for r in rows[2:4]])
+        for evidence in ([], labels[1:-1], [_block('Team Name', x=1550, y=640), labels[0], labels[-1]]):
+            rows = es.parse(numbers + evidence)
+            self.assertEqual(['1-05', '1-06', '1-09', '1-10'], [r.stage_id for r in rows])
+
+    def test_no_interpolation_across_map_columns_or_outside_sequence(self):
+        numbers = [_block('5', y=400), _block('6', y=520, x=1350), _block('8', y=760)]
+        labels = [_block('Team', x=1200, y=y) for y in (280, 400, 520, 640, 760, 880)]
+        rows = es.parse(numbers + labels)
+        self.assertEqual(['1-05', '1-06', '1-08'], [r.stage_id for r in rows])
+
+    def test_same_band_columns_are_ordered_by_id_even_if_ocr_is_reversed(self):
+        rows = es.parse([_block('1-06', x=1000, y=397), _block('1-05', x=1400), _block('1-07', x=1400)])
+        self.assertEqual(['1-05', '1-06'], [r.stage_id for r in rows])
+        self.assertGreater(rows[0].box[0], rows[1].box[0])
 
     def test_small_event_list_keeps_first_stage_when_anchor_misread(self):
         # 实机小活动日志（17:11）：整块 `&vent 1-1` 被丢弃 → 只剩锁定行 → 推图判「无可打的剧情关卡」。
@@ -293,6 +344,10 @@ class TestEventStageBlocks(unittest.TestCase):
         self.assertAlmostEqual(180, es.row_pitch(blocks), delta=1)
         self.assertAlmostEqual(es.ROW_PITCH_AT_REF, es.row_pitch([_block('1-04', y=400)]))
         self.assertAlmostEqual(es.ROW_PITCH_AT_REF * 0.5, es.row_pitch([_block('1-04', y=400)], scale=0.5))
+
+    def test_single_short_gap_does_not_override_regular_pitch(self):
+        blocks = [_block(str(i), y=y) for i, y in enumerate((340, 400, 520, 640, 760), start=1)]
+        self.assertEqual(120, es.row_pitch(blocks))
 
 
 class TestEventStageLayout(unittest.TestCase):
@@ -471,6 +526,26 @@ class TestEventStagePipeline(unittest.TestCase):
         self.assertEqual(2, len(notes))  # 解析规模 + 降级原因。
         self.assertIn('列表区 OCR 4 块', notes[0])
         self.assertIn('按行锚点切片补扫', notes[1])
+
+    def test_repeated_numbers_do_not_mask_uncovered_anchor(self):
+        listed = [_block('1-06', y=380), _block('1-06', y=382), _block('EVENT', y=500)]
+        calls = []
+
+        def read(box):
+            calls.append(box)
+            return listed if len(calls) == 1 else [_block('1-07', y=500)]
+
+        blocks = es._stage_blocks(read, Box(950, 340, 729, 600), 1440, 1, [])
+        self.assertEqual(2, len(calls))
+        self.assertEqual(520, calls[1].y + calls[1].height / 2)
+        self.assertEqual(['1-06', '1-07'], [r.stage_id for r in es.parse(blocks)])
+
+    def test_sparse_list_rechecks_ambiguous_first_number(self):
+        read, calls = self._recorder([_block('1-1', y=400, score=0.83)])
+        rows = es._parse_rows(read, self.STRIP, [_block('11', y=400)], 1440, 1, [])
+        self.assertEqual(['1-01'], [r.stage_id for r in rows])
+        self.assertEqual(0, calls[0].y)
+        self.assertEqual(self.STRIP.width, calls[0].width)
 
     def test_stage_blocks_uniform_slice_without_anchors_or_numbers(self):
         # 无 EVENT 家族的页面 + 编号也没读到：按标定行距均匀切片兜底，切片结果并入解析输入。

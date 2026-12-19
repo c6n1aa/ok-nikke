@@ -305,24 +305,32 @@ class PopupsMixin:
             require_click: True 时若超时仍未点到任何遮罩则抛 WaitFailedException；
                 恢复流程等容错场景应传 False，超时未出现则跳过不报错。
         Returns:
-            True 表示至少点击过一次；require_click=False 且未点到时返回 False。
+            点击并确认遮罩消失后返回 True，仍有遮罩或未点到时返回 False。
         """
         if keywords is None:  # 未指定关键词。
             keywords = (self._MASK_CLAIM_PATTERN,)  # 默认领奖遮罩提示（正则部分匹配，兼容 OCR 拆框/噪声）。
         start = time.time()  # 记录开始时间，用于超时控制。
         clicked = False  # 标记是否至少成功点击过一次。
         clicks = 0  # 统计连续点击次数。
-        while time.time() - start < time_out:  # 循环直到超时。
+        verify = False
+        while verify or time.time() - start < time_out:
+            expired = verify and time.time() - start >= time_out
+            verify = False
             boxes = self.ocr(x=1 / 3, y=0.6, to_x=2 / 3, to_y=1, match=list(keywords))  # 在中下部区域 OCR 匹配关键词，覆盖位于 rel_y≈0.64 的“点击领取奖励”。
             if boxes:  # 当前仍有遮罩按钮。
+                if expired:
+                    self.log_warning("遮罩点击后仍在，等待超时")
+                    return False
                 if clicks >= max_clicks:  # 超过最大连续点击次数。
                     self.log_warning(f"遮罩点击 {max_clicks} 次仍存在，停止。")  # 记录异常并停止，避免死循环。
-                    break  # 退出循环。
+                    return False
                 self.click_box(boxes[0], after_sleep=after_sleep)  # 点击第一个匹配框并等待弹窗响应。
                 self.log_info(f"点击遮罩按钮: {keywords}")  # 记录本次点击。
                 clicked = True  # 标记已点击过。
-                clicks += 1  # 点击次数加一。
-                continue  # 继续检测下一个弹窗或确认已关闭。
+                clicks += 1
+                self.next_frame()
+                verify = True
+                continue
             if clicked:  # 点过且当前无遮罩，说明弹窗已关闭。
                 self.log_info("遮罩已全部关闭。")  # 记录全部关闭完成。
                 return True  # 关闭成功，立即返回。
@@ -398,15 +406,21 @@ class PopupsMixin:
         start = time.time()  # 记录开始时间。
         passes = 0  # 统计清理轮数。
         closed_any = False  # 是否至少关闭过一个弹窗。
-        while time.time() - start < time_out:  # 循环直到超时。
+        verify = False
+        while verify or time.time() - start < time_out:
+            expired = verify and time.time() - start >= time_out
+            verify = False
             passes += 1  # 轮数加一。
             if passes > max_passes:  # 超过轮次上限。
                 self.log_warning(f"清理弹窗达到轮次上限（{max_passes}），停止。")  # 记录异常并停止。
                 return False  # 返回失败。
             if self._try_close_one_popup(after_sleep=after_sleep):  # 关掉了一个弹窗。
-                closed_any = True  # 标记已关闭过弹窗。
-                try:  # 刷新帧后再继续，避免基于旧帧重复匹配。
-                    self.next_frame()  # 获取最新屏幕帧。
+                closed_any = True
+                try:
+                    self.next_frame()
+                    if expired:
+                        break
+                    verify = True
                 except TaskDisabledException:  # 任务已被用户停止，必须让中断异常继续向上传播。
                     raise  # 重新抛出，交由执行器结束任务。
                 except Exception:  # 无可用帧时忽略。
@@ -414,6 +428,8 @@ class PopupsMixin:
                 continue  # 继续清理剩余弹窗。
             if clear_condition is not None and clear_condition():  # 本轮已无弹窗可关且完成条件满足。
                 return True  # 清理完成。
+            if expired:
+                return clear_condition is None
             if clear_condition is not None:  # 有完成条件但尚未满足。
                 self.sleep(1)  # 等待界面变化后重试。
                 continue  # 继续等待。

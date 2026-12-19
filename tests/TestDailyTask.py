@@ -53,6 +53,7 @@ class TestDailyTask(TaskTestCase):
     config = config  # 共享全局配置。
 
     def setUp(self):
+        self.set_image("tests/images/main.png")
         _isolate_task_config(self.task, 'DailyTask')  # 重定向配置文件。
         for key in _SUB_FLOW_KEYS:  # 默认关闭全部子流程。
             self.task.config[key] = False  # 让 run() 直接走到收尾流程，测试聚焦收尾编排。
@@ -283,6 +284,17 @@ class TestDailyTask(TaskTestCase):
                 patch.object(self.task, "log_info") as log_mock:
             self.task.run()  # 全部子流程关闭，走最短路径到流程结束。
         self.assertIn(call("日常完成。", notify=True), log_mock.call_args_list)  # 流程完成后发系统托盘通知。
+
+    def test_daily_pending_notification_is_scoped_to_one_run(self):
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_daily_end_flow", side_effect=lambda: self.task._report_result("咨询", "待核实")), \
+                patch.object(self.task, "log_info") as log:
+            self.task.run()
+            log.assert_called_with("日常结束，请检查 咨询（待核实）。", notify=True)
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_daily_end_flow"), patch.object(self.task, "log_info") as log:
+            self.task.run()
+            log.assert_called_with("日常完成。", notify=True)
 
     def test_end_flow_failure_does_not_break_daily(self):
         with patch.object(self.task, "ensure_screen"), \

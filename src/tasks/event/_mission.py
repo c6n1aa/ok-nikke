@@ -4,6 +4,10 @@
 就位认大活动栏目图标 / 小活动副标题关键词，可领认「全部领取」外扩底色（见 _claim.py）。
 """
 
+import re
+
+import cv2
+import numpy as np
 from ok.task.exceptions import WaitFailedException  # 入口缺失等流程断言抛出的等待失败异常。
 
 from src.tasks.event._const import (
@@ -38,13 +42,15 @@ class EventMissionMixin:
         self.click_box(entry, after_sleep=2)  # 点击入口弹出任务弹窗（模态框，不注册为界面）。
         if not self.wait_until(self._mission_popup_ready,  # 轮询等弹窗就位（大活动认栏目图标，小活动认副标题）。
                                time_out=_MISSION_READY_TIMEOUT, settle_time=1.5):  # 命中后再稳定 1.5s，吸收弹窗开启动画。
+            self._event_pending = True
             self.log_warning("任务弹窗未在预期时间内出现，跳过领取")  # 记录跳过原因（弹窗未开则无需关闭）。
             return  # 结束任务流程（仍在活动菜单页）。
         self._claim_mission_pages()  # 大活动两个栏目各领一轮，小活动单页领一轮。
         # 领取按钮灰白后点面板外空白关闭弹窗：确认回到活动菜单页即完成（模态框点空白等价点遮罩，对皮肤免疫）。
         if self.close_popup_by_blank(lambda: self.is_screen("event_main"), time_out=5):  # 关不掉时补点（默认次数）。
-            self.log_info("任务奖励领取完成，已回到活动菜单页")  # 记录完成。
+            self.log_info("已关闭任务弹窗，回到活动菜单页")
         else:  # 补点耗尽仍未确认关闭。
+            self._event_pending = True
             self.log_warning("点击空白未能关闭任务弹窗")  # 记录失败（弹窗遮挡会让后续子流程探测跳过）。
 
     def _mission_popup_ready(self):  # 弹窗就位判据：大活动两个栏目都定位到，或小活动副标题关键词命中。
@@ -106,16 +112,19 @@ class EventMissionMixin:
             return  # 结束领取。
         state = self._mission_subtitle_text()  # 记录点开时的页面状态（默认停在「每日任务」页）。
         if state is None:  # 副标题未识别到（区域未标注 / 渲染异常）：不冒险切换，只领当前页。
+            self._event_pending = True
             self.log_warning("未识别到任务弹窗副标题，仅领取当前栏目")  # 记录降级原因。
             self._claim_mission_rewards()  # 只领当前页。
             return  # 结束领取。
         state = self._switch_mission_tab(tabs["challenge"], state)  # 切到「成就」栏目。
         if state is None:  # 切换未确认。
+            self._event_pending = True
             self.log_warning("任务弹窗未切换到「成就」栏目，仅领取当前栏目")  # 记录降级原因。
             self._claim_mission_rewards()  # 只领当前页。
             return  # 结束领取。
         self._claim_mission_rewards()  # 成就栏目：循环领到「全部领取」灰白。
         if self._switch_mission_tab(tabs["daily"], state) is None:  # 切回「每日任务」栏目未确认。
+            self._event_pending = True
             self.log_warning("任务弹窗未切换回「每日任务」栏目，结束领取")  # 记录结束原因（成就栏目已领完）。
             return  # 结束领取。
         self._claim_mission_rewards()  # 每日任务栏目：循环领到「全部领取」灰白。
@@ -128,15 +137,66 @@ class EventMissionMixin:
         boxes = self.ocr(box=box, match=[_MISSION_SUBTITLE_TEXT])  # 区域内 OCR 部分匹配副标题关键词。
         return boxes[0] if boxes else None  # 命中即弹窗已就位。
 
-    def _claim_mission_rewards(self):  # 循环点「全部领取」直到按钮灰白；每轮点完等第二段重新可领，再回到按钮判态进入下一轮。
-        for _ in range(_MISSION_CLAIM_MAX_CLICKS):  # 次数上限保护：点击未生效时不再无限循环。
+    @staticmethod
+    def _dim_claim_button(button):
+        gray = cv2.cvtColor(button, cv2.COLOR_BGR2GRAY)
+        background = float(np.median(gray))
+        light = float(np.percentile(gray, 98)) - background
+        dark = background - float(np.percentile(gray, 2))
+        return background < 125 and light > max(45, dark * 1.5)
+
+    def _mission_feedback(self, button):
+        crop = self._list_area_frame(button)
+        if crop is None:
+            return "unknown", None
+        region = self._optional_box(_MISSION_ICON_BOX)
+        badge = region is not None and self.find_red_dot(region, use_color_fallback=False,
+                                                         template_path="assets/template/common/badge.png") is not None
+        cleared = self.ocr(x=0.4, y=0.42, to_x=0.6, to_y=0.64,
+                           match=re.compile(r"^(?:CLEARED!?|已完成所有任务|已完成所有任務|已全部领取|已全部領取|全部领取完毕)$", re.I))
+        if cleared or (not badge and self._dim_claim_button(crop)):
+            return "inactive", None
+        panel = self._list_area_frame(self.box_of_screen(0.36, 0.35, 0.64, 0.81))
+        snapshot = cv2.resize(panel, (64, 48), interpolation=cv2.INTER_AREA) if panel is not None else None
+        return "active", snapshot
+
+    def _claim_mission_rewards(self):
+        previous = None
+        unchanged = 0
+        for _ in range(_MISSION_CLAIM_MAX_CLICKS):
             claim = self._find_claim_all()  # 弹窗底部「全部领取」文字（与签到印章同一判据文字与搜索区域）。
             if claim is None:  # 文字消失（弹窗已被关掉或页面结构变化）。
+                self._event_pending = True
                 self.log_warning("未识别到任务弹窗「全部领取」，停止领取")  # 记录异常供排查。
                 return  # 结束领取。
             if not self.is_feature_enabled(self._claim_button_box(claim)):  # 外扩取到按钮底色判态：灰白 = 已无可领奖励。
                 self.log_info("任务奖励已无可领取（「全部领取」为灰白态）")  # 记录结束状态。
                 return  # 结束领取。
+            state, snapshot = self._mission_feedback(self._claim_button_box(claim))
+            if state == "inactive":
+                def verify():
+                    current = self._find_claim_all()
+                    if current is None:
+                        return None
+                    return self._mission_feedback(self._claim_button_box(current))[0]
+
+                state = self._wait_outcome(verify, time_out=5, stable=0.6, interval=0.3)
+                if state == "inactive":
+                    self._report_result("活动任务奖励", "无需执行")
+                    return
+                claim = self._find_claim_all()
+            if state != "active" or claim is None:
+                self._event_pending = True
+                return
+            if previous is not None and snapshot is not None and not self._region_changed(previous, snapshot):
+                unchanged += 1
+                if unchanged >= 2:
+                    self._event_pending = True
+                    self.log_warning("连续两次领取后任务面板无变化，停止重复点击")
+                    return
+            else:
+                unchanged = 0
+            previous = snapshot
             self.click_box(claim, after_sleep=1)  # 点击全部领取（每日任务栏目为两段式：第一段领积分、第二段领奖励）。
             self.log_info("已点击任务弹窗「全部领取」")  # 记录动作。
             # 等待第二段就绪：轮询「全部领取」重新可领并稳定，覆盖两段式第二段晚于 click 后 1s 渲染的过渡期。
@@ -148,4 +208,5 @@ class EventMissionMixin:
                             settle_time=_MISSION_CLAIM_SETTLE,
                             pre_action=lambda: self._close_claim_overlay(time_out=1),
                             raise_if_not_found=False)
+        self._event_pending = True
         self.log_warning(f"任务奖励领取点击达到上限 {_MISSION_CLAIM_MAX_CLICKS}，停止领取")  # 上限耗尽仍未收敛，记录异常。

@@ -1,5 +1,6 @@
 import re  # OCR 关键词统一编译为正则（部分匹配 + 忽略大小写）。
 
+import cv2
 from ok.task.exceptions import WaitFailedException  # 等待失败异常，交给 try_step 恢复回大厅重试。
 
 from src.tasks.NikkeBaseTask import NikkeBaseTask  # 导入项目基类，所有任务统一继承它。
@@ -12,7 +13,7 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
     _RED_DOT_TEMPLATE = 'assets/template/common/badge.png'  # 通知红点模板：与任务弹窗共用，模板匹配优先命中角标红点。
     _PASS_ENTRY_FEATURES = ("pass_switch", "pass_selector")  # 大厅 PASS 入口的两种形态：任一存在即代表多个 PASS 可切换。
     _PASS_DOT_TO_CENTER = 48  # PASS 红点中心到横幅中心的 y 偏移（2560x1440 标定，实测两种活动横幅行数布局为 47.5 / 47），运行时按分辨率缩放。
-    _PASS_SWIPE_LIMIT = 8  # 多个 PASS 翻页查找红点的总次数上限，超过也标记完成。
+    _PASS_SWIPE_LIMIT = 8  # 多个 PASS 翻页查找红点的总次数上限，达到上限保留待核实状态。
     _PASS_FLICK_STEPS = 20  # 加速度翻页的插值步数（每步停顿 10ms，总拖拽约 0.2 秒）。
     _PASS_FLICK_STEP_SLEEP = 0.01  # 每步插值停顿秒数。
     # 面板存在判据：面板左上徽章在灰度/高亮态之间切换、关闭 X 位置随皮肤漂移，模板逐期失效
@@ -44,12 +45,17 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
             self.log_info("今天已收获过，跳过。")  # 记录跳过原因。
             return  # 结束本次执行。
         self.ensure_screen("lobby")  # 先就位游戏大厅（含冷启动引导与弹窗清理），避免游戏仍在加载/登录页就按大厅坐标点击；失败抛 WaitFailedException。
+        completed = True
         if self.config.get("收获友情点"):  # 开关开启时才执行友情点流程。
             if not self.try_step(self._collect_friend, name="收获友情点", raise_on_fail=False):  # 收取友情点，弹窗未关/卡住时恢复回大厅重试。
+                completed = False
                 self.log_warning("友情点收取失败，跳过。")  # 记录失败并跳过，不阻塞后续邮箱流程。
         if self.config.get("收取邮箱"):  # 开关开启时才执行邮箱流程。
             if not self.try_step(self._collect_mailbox, name="收取邮箱", raise_on_fail=False):  # 收取邮箱，同样失败恢复重试。
+                completed = False
                 self.log_warning("邮箱收取失败，跳过。")  # 记录失败并跳过。
+        if not completed:
+            return
         self.mark_done("harvest", "day")  # 记录本周期已完成。
         self.log_info("收获完成。")  # 记录子流程完成。
 
@@ -61,11 +67,17 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
             self.log_error("未能进入游戏大厅，中止PASS收取。")  # 记录失败原因。
             return  # 结束本次执行。
         if self.config.get("PASS"):  # 开关开启时才执行 PASS 流程。
-            self.try_step(self._combined_step, name="PASS", raise_on_fail=False)  # 打开模态窗→领取→关闭，失败恢复回大厅重试，重试耗尽不阻塞收尾。
+            self._pass_pending = False
+            if not self.try_step(self._combined_step, name="PASS", raise_on_fail=False):
+                return
+            if self._pass_pending:
+                self._report_result("PASS", "待核实")
+                return
         else:  # PASS 开关关闭。
-            self.log_info("PASS 收取未开启，跳过。")  # 记录跳过原因。
+            self._report_result("PASS", "已跳过")  # 记录跳过原因。
         self.mark_done("pass", "day")  # 记录本周期已完成。
-        self.log_info("PASS收取完成。")  # 记录任务完成。
+        if self.config.get("PASS"):
+            self.log_info("PASS 检查结束。")
 
     def _collect_friend(self):  # 收取友情点子流程。
         # 好友入口的 y 随大厅活动横幅行数漂移，按右列区域搜索而不是按标注锚点匹配。
@@ -104,6 +116,7 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
             if not multi:  # 单个 PASS 领完即结束，不翻页。
                 break
             if swipes >= self._PASS_SWIPE_LIMIT:  # 翻页次数用尽：不再找下一个 PASS。
+                self._pass_pending = True
                 self.log_warning(f"PASS 翻页达到上限（{self._PASS_SWIPE_LIMIT}），停止查找。")  # 记录上限停止原因。
                 break
             self._swipe_pass_page()  # 当前 PASS 已领完，翻页继续找下一个带红点的 PASS。
@@ -127,17 +140,53 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
         area = self.get_box_by_name("box_pass_area")  # box_pass_area 是纵向条带，运行时只取它的 x 与宽度。
         return area.x + area.width // 2, red_dot.y + red_dot.height // 2 + self._pass_click_offset()  # 红点在横幅右上角，偏移已按分辨率缩放。
 
+    def _pass_banner(self):
+        frame = self.frame
+        if frame is None:
+            return None
+        icon = self._find_pass_icon()
+        if icon is None:
+            return None
+        y = int(icon.y + icon.height / 2)
+        h, w = frame.shape[:2]
+        crop = frame[max(0, y - h // 40):y + h // 40, int(icon.x + icon.width):int(w * 0.99)]
+        if not crop.size or crop.std() < 10:
+            return None
+        return cv2.resize(crop, (40, 12), interpolation=cv2.INTER_AREA)
+
+    @staticmethod
+    def _same_pass(a, b):
+        return a is not None and b is not None and cv2.absdiff(a, b).mean() < 8
+
     def _open_pass_modal(self, swipes, multi):  # 从大厅打开 PASS 模态框：翻页找红点，命中后点击徽章并确认模态框打开。返回 (是否已打开, 累计翻页次数)。
         red_dot = self.find_red_dot("box_pass_badge", template_path=self._RED_DOT_TEMPLATE, use_color_fallback=False)  # 在 PASS 徽章区域检测通知红点（模板匹配优先）。
+        first = last = self._pass_banner() if multi and red_dot is None else None
+        stalled = changes = 0
         while red_dot is None and multi and swipes < self._PASS_SWIPE_LIMIT:  # 多个 PASS 且无红点：循环翻页切换 PASS 直到命中红点或达到上限。
             self._swipe_pass_page()  # 按住徽章向左滑动翻页。
             swipes += 1  # 翻页计数加一。
             red_dot = self.find_red_dot("box_pass_badge", template_path=self._RED_DOT_TEMPLATE, use_color_fallback=False)  # 翻页后重新检测红点。
+            if red_dot is None:
+                current = self._pass_banner()
+                if self._same_pass(last, current):
+                    stalled += 1
+                    if stalled >= 2:
+                        self._pass_pending = True
+                        self.log_warning("PASS 连续两次未翻动，停止查找。")
+                        return False, swipes
+                elif current is not None and last is not None:
+                    stalled = 0
+                    changes += 1
+                    if changes >= 2 and self._same_pass(first, current):
+                        self._report_result("PASS 已遍历一圈", "无需执行")
+                        return False, swipes
+                last = current
         if red_dot is None:  # 无可领取奖励（单个 PASS 无红点，或多个 PASS 翻到上限仍无红点）。
             if multi and swipes >= self._PASS_SWIPE_LIMIT:  # 翻页次数用尽而终止，与"本来就没红点"区分日志。
+                self._pass_pending = True
                 self.log_warning(f"PASS 翻页达到上限（{self._PASS_SWIPE_LIMIT}），停止查找。")  # 记录上限停止原因。
             else:  # 单 PASS 无红点或翻页后确实没有红点。
-                self.log_warning("PASS 无可领取奖励，跳过。")  # 记录跳过原因。
+                self._report_result("PASS 无可领取奖励", "无需执行")  # 记录跳过原因。
             return False, swipes  # 不打开模态窗，由上层收尾标记完成。
         self.click(*self._pass_click_point(red_dot), after_sleep=1)  # 点击横幅打开模态框（y 由红点推，活动横幅行数变化不影响）。
         if self.wait_ocr(box=self._pass_tab_box(), match=list(self._PASS_TAB_PATTERNS), time_out=5,

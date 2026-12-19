@@ -164,10 +164,19 @@ class DailyTask(NikkeBaseTask):  # 定义清日常总编排的父任务类。
         return False  # 三个徽章均无未访问的红点，领取收尾完成。
 
     def run(self):  # 父任务执行入口，按顺序编排子流程。
-        self.log_info("日常开始。")  # 记录父任务开始。
-        if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止后续任务。
-            self.log_error("未能进入游戏大厅，中止日常任务。")  # 记录失败原因。
-            return  # 结束本次执行，不执行子流程。
+        self.log_info("日常开始。")
+        if not self.ensure_screen("lobby", raise_on_fail=False):
+            self.log_error("未能进入游戏大厅，中止日常任务。")
+            return
+        with self._collect_issues() as issues:
+            self._run_daily()
+        if issues:
+            detail = "、".join(f"{label}（{status}）" for label, status in issues.items())
+            self.log_info(f"日常结束，请检查 {detail}。", notify=True)
+        else:
+            self.log_info("日常完成。", notify=True)
+
+    def _run_daily(self):
         if self.config.get("收获"):  # 只有开关开启时才执行收获。
             harvest = self.get_task_by_class(HarvestTask)  # 获取收获子任务实例。
             if harvest is not None:  # 子任务已注册。
@@ -201,4 +210,3 @@ class DailyTask(NikkeBaseTask):  # 定义清日常总编排的父任务类。
             harvest = self.get_task_by_class(HarvestTask)  # 获取收获子任务实例。
             if harvest is not None:  # 子任务已注册。
                 harvest.run_pass()  # 运行 PASS 流程，须排在收尾之后。
-        self.log_info("日常完成。", notify=True)  # 记录父任务执行完成，并发送系统托盘通知提示用户。

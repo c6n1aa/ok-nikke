@@ -14,7 +14,7 @@ class EventListMixin:
 
     按日历的待处理活动逐个用 banner 匹配定位卡片行，进入并确认是活动后交给子流程；
     列表从顶部逐屏下滚遍历，每屏都先扫描再决定是否继续下滚（到底那一屏同样要扫）；
-    卡片定位到即视为本日已处理，未匹配到的也落盘（未上架口径）。
+    未确认进入或仍有待核实项目的活动保留为未完成。
     """
 
     def _process_event_list(self):  # 活动列表处理主循环：大厅→列表页→逐屏下滚→banner 定位待处理活动并进入处理，最后返回大厅。
@@ -32,10 +32,9 @@ class EventListMixin:
                 break  # 提前结束遍历。
             if not matched:  # 这一遍扫到列表底部仍没有任何命中：卡片不在列表里（未上架/已下架/保底包过期）。
                 break  # 退出遍历。
-        for key in unmatched:  # 全部位置扫完仍未匹配到卡片：活动未上架/已下架，或保底包已过期。
-            self.log_warning(f"活动 {key} 在列表页未匹配到卡片（未上架/已下架，或保底包已过期），本日不再重试")  # 记录便于排查。
-            # 未匹配也按「本日已处理」落盘：否则此后每次运行都会为了这张不存在的卡片把列表重新扫一遍。
-            self.mark_done(event_done_key(event_identity(key)), "day")  # 记录该活动本日已完成（未上架/已下架口径）。
+        for key in unmatched:
+            self.log_warning(f"活动 {key} 在列表页未匹配到卡片，可能未上架、已下架或本地活动图已过期")
+            self._report_result(f"活动 {key}", "待核实")
         self._exit_to_lobby()  # 收尾返回大厅（run 里还会再幂等确认一次）。
 
     def _scan_list(self, events, processed, unmatched):  # 从列表顶部逐屏下滚扫描，命中并处理一个活动后返回 True（整遍无命中返回 False）。
@@ -70,17 +69,19 @@ class EventListMixin:
         identity = event_identity(event.key)  # 列表路径拿到日历 key：身份权威，允许读写身份键。
         self._current_event = event  # 记录当前活动，供子流程失败恢复回大厅后重入时 banner 定位。
         self._event_identity = identity  # 子流程按它落身份化完成状态。
-        self._identity_authoritative = True  # 权威身份：允许落盘。
-        try:  # 子流程可能抛异常（由 try_step 恢复），上下文必须复位。
-            self._enter_and_probe(row)  # 点击进入并确认是活动，命中则执行子流程。
+        self._identity_authoritative = True
+        self._event_pending = False
+        try:
+            entered = self._enter_and_probe(row)
         finally:  # 无论子流程成败都复位共享上下文。
             self._current_event = None  # 处理结束清除上下文，避免下次重入定位到错误活动。
             self._event_identity = None  # 同步清除身份，避免后续流程误用别的活动的身份。
-            self._identity_authoritative = False  # 身份权限同步复位。
-        # 卡片定位到即视为本日已处理（含命中卡片但未确认进入活动的误命中）：与旧版聚合键的落盘口径一致，
-        # 避免下一次运行为了同一个活动再扫一遍列表。
-        self.mark_done(event_done_key(identity), "day")  # 记录该活动本日已完成。
-        self.log_info(f"活动 {identity} 本日完成状态已记录")  # 记录落盘键，便于排查串台。
+            self._identity_authoritative = False
+        if not entered or self._event_pending:
+            self._report_result(f"活动 {identity}", "待核实")
+        else:
+            self.mark_done(event_done_key(identity), "day")
+            self._report_result(f"活动 {identity}", "已完成")
         if not self._recover_to_lobby():  # 活动页返回键直接回大厅，此处确认已回大厅。
             raise WaitFailedException("活动处理结束未回到大厅")  # 抛异常由 try_step 恢复。
 

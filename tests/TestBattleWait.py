@@ -20,6 +20,42 @@ class TestBattleWait(TaskTestCase):
         self.set_image('tests/images/main.png')
         self.task.screens = {}
 
+    def test_quick_delay_then_regular_interval_rechecks_uncertain_finish(self):
+        box = Box(1, 1, 10, 10, name="finish")
+        with patch.object(self.task, "sleep") as sleep, patch.object(self.task, "next_frame"), \
+                patch.object(self.task, "_battle_finish_text_box", return_value=box), \
+                patch.object(self.task, "_esc_visible", side_effect=[True, False, True, True]), \
+                patch.object(self.task, "find_one", return_value=None):
+            self.assertEqual(("success", box), self.task.wait_battle_finish(first_check_delay=2))
+        self.assertEqual([2, 2, 3, 2], [c.args[0] for c in sleep.call_args_list])
+
+    def test_stability_restarts_after_change_and_focus_pause(self):
+        clock = [0.0]
+        states = iter(["disabled", "enabled", "enabled", "enabled", "enabled"])
+        def poll(condition, **kwargs):
+            for t in [0.0, 0.4, 0.6, 12, 12.6]:
+                clock[0] = t
+                if value := condition():
+                    return value
+                kwargs["post_action"]()
+            return None
+
+        with patch("src.tasks.base._screen.time") as timer, patch.object(self.task, "sleep") as sleep, \
+                patch.object(self.task, "wait_until", side_effect=poll):
+            timer.monotonic.side_effect = lambda: clock[0]
+            result = self.task._wait_outcome(lambda: next(states), time_out=20, stable=0.5)
+        self.assertEqual("enabled", result)
+        self.assertEqual(4, sleep.call_count)
+
+    def test_popup_rechecks_after_click_consumes_timeout(self):
+        with patch("src.tasks.base._popups.time") as timer, patch.object(self.task, "next_frame") as frame, \
+                patch.object(self.task, "_try_close_one_popup", side_effect=[True, False]) as close, \
+                patch.object(self.task, "sleep"):
+            timer.time.side_effect = [0, 0, 1.5]
+            self.assertTrue(self.task.dismiss_all_popups(time_out=1))
+        frame.assert_called_once_with()
+        self.assertEqual(2, close.call_count)
+
     def test_success_returns_text_box_without_click(self):
         text_box = Box(1097, 1197, 376, 216, confidence=1, name="box_battle_finish_text")
         esc_ocr = Box(1200, 1250, 60, 30, confidence=0.9, name="ESC")

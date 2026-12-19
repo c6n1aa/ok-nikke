@@ -69,6 +69,7 @@ class EventMinigameMixin:
         if self.try_step(flow, name="小游戏", raise_on_fail=False):  # 小游戏整体流程用恢复协议包裹（自足重入）。
             self.log_info("小游戏子流程完成")  # 记录完成（不落完成状态：重复游玩不消耗游戏资源）。
         else:  # 恢复重试耗尽。
+            self._event_pending = True
             self.log_warning("小游戏子流程多次失败，跳过")  # 记录失败原因。
 
     def _minigame_flow(self):  # 按活动身份取小游戏流程方法；身份未知或该活动未接入返回 None。
@@ -78,7 +79,7 @@ class EventMinigameMixin:
             return None  # 不执行。
         method = MINIGAMES.get(identity)  # 该活动身份注册的小游戏流程方法名。
         if not method:  # 该活动未接入小游戏流程（注册表见 _const.MINIGAMES）。
-            self.log_info(f"活动 {identity} 未接入小游戏流程，跳过")  # 记录跳过原因。
+            self._report_result(f"活动 {identity} 小游戏", "暂未支持")  # 记录跳过原因。
             return None  # 不执行。
         return getattr(self, method)  # 返回绑定的流程方法。
 
@@ -186,6 +187,7 @@ class EventMinigameMixin:
         self._wait_click_feature(_MINIGAME_MISSION_ENTRY, "小游戏任务入口")  # 点左侧「任务」图标弹出任务弹窗。
         if not self.wait_until(lambda: self.is_screen(_MINIGAME_MISSION_POPUP_SCREEN),  # 等任务弹窗就位（弹窗关闭钮可见）。
                                time_out=_MINIGAME_DIALOG_TIMEOUT, settle_time=1):  # 命中后再稳 1s，吸收弹窗开启动画。
+            self._event_pending = True
             self.log_warning("小游戏任务弹窗未在预期时间内出现，跳过领取")  # 弹窗没开就无需关闭：领取整体跳过。
             return  # 结束领取（仍在主界面，退出流程照走）。
         self._claim_minigame_mission_rewards()  # 领已达成的小游戏任务奖励。
@@ -222,6 +224,7 @@ class EventMinigameMixin:
         for _ in range(_MINIGAME_CLAIM_MAX_CLICKS):  # 次数上限保护（两段式领取留余量，点击未生效时不死循环）。
             claim = self._optional_box(_MINIGAME_MISSION_CLAIM_BOX)  # 弹窗底部「全部领取」按钮区域。
             if claim is None:  # 区域未标注（coco 版本不符）。
+                self._event_pending = True
                 self.log_warning(f"缺少区域特征: {_MINIGAME_MISSION_CLAIM_BOX}，跳过小游戏任务领取")  # 记录缺失。
                 return  # 结束领取。
             if not self.is_screen(_MINIGAME_MISSION_POPUP_SCREEN):  # 弹窗已不在（遮罩误点关掉了）。
@@ -234,6 +237,7 @@ class EventMinigameMixin:
             self.click_box(claim, after_sleep=_MINIGAME_CLAIM_SETTLE)  # 点击全部领取（未达成的项不发放，安全）。
             self.log_info("已点击小游戏任务「全部领取」")  # 记录动作。
             self._close_claim_overlay(time_out=2)  # 领奖遮罩非必现：每轮趁此清掉。
+        self._event_pending = True
         self.log_warning(f"小游戏任务奖励领取点击达到上限 {_MINIGAME_CLAIM_MAX_CLICKS}，停止领取")  # 上限耗尽，记录异常。
 
     def _exit_minigame(self):  # 退出小游戏回活动菜单页：返回 → 「确定要退出小游戏吗？」确认。

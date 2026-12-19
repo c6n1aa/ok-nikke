@@ -27,8 +27,7 @@ _ADVISE_NEXT_MAX_RETRY = 5
 _ADVISE_QUICK_MAX_RETRY = 5
 # 咨询流程切换角色的上限：超过后强行结束，防止异常界面状态下无限循环。
 _ADVISE_MAX_SWITCH = 30
-# 计数读不出且当前角色咨询按钮不可用的连续轮数上限：两项独立信号同时持续说明次数确已用尽，
-# 避免 OCR 整段丢字时只能靠切换上限空转 _ADVISE_MAX_SWITCH 次。
+# 计数连续读不出且咨询按钮不可用时，停止换人并保留待核实状态。
 _ADVISE_COUNT_UNREADABLE_MAX = 3
 # 咨询对话点击空白的相对坐标（屏幕右下中部空白区，不与选项框/图标重叠）。
 _CONVERSATION_BLANK_X = 0.7
@@ -177,9 +176,13 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
         if self.is_done("advise", "day"):  # 本周期内已完成则直接跳过。
             self.log_info("今日咨询已完成，跳过")  # 记录跳过原因。
             return  # 结束本子流程。
+        self._advise_pending = False
         if not self.try_step(self._advise_flow, name="咨询", raise_on_fail=False):  # 以前哨基地为起点，失败恢复回大厅后重新进入。
             self.log_warning("咨询流程多次失败，跳过")  # 记录跳过原因。
             return  # 不标记完成，下次可重试。
+        if self._advise_pending:
+            self._report_result("咨询", "待核实")
+            return
         self.mark_done("advise", "day")  # 记录本周期已完成。
         self.log_info("咨询任务完成")  # 记录子流程完成。
 
@@ -196,18 +199,23 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
 
     def _advise_flow(self):  # 咨询整体流程：进入咨询界面→逐角色咨询→直接返回大厅。
         self._enter_advise()  # 进入[咨询]界面（前哨基地→指挥中心→咨询入口）。
-        count_box = self._optional_box("box_advise_count_feature")  # 咨询次数区域（缺失视为无剩余次数）。
-        if count_box is None or not self.is_feature_enabled(count_box):  # 次数区域灰白禁用 = 无剩余咨询次数。
+        count_box = self._optional_box("box_advise_count_feature")  # 咨询次数区域。
+        if count_box is None:
+            self._advise_pending = True
+            self._exit_advise_to_lobby()
+            return
+        if not self.is_feature_enabled(count_box):
             self.log_info("无剩余咨询次数，咨询流程结束")  # 记录结束原因。
             self._exit_advise_to_lobby()  # 返回大厅。
             return  # 由调用方标记完成。
         self.click_box(self._box_or_fail("box_advise_nikke"), after_sleep=1)  # 点第一个可咨询角色打开详情。
         switches = 0  # 切换角色计数，超限强行结束。
-        unreadable = 0  # 计数读不出且咨询入口不可用的连续轮数，累计超限按次数用尽结束。
-        while True:  # 逐角色处理循环：OCR 名称 → 星标/好感判断 → 咨询 → 切换下一个。
-            self.assert_screen("advise_nikke", time_out=10)  # 等[咨询详情]界面。
-            self.sleep(1)  # 等界面稳定后再 OCR，避免动画期读错角色名。
-            name = self._read_advise_name()  # OCR 角色名称，作为 SQL 查询条件。
+        unreadable = 0
+        previous = None
+        self.assert_screen("advise_nikke", time_out=10)
+        self.sleep(1)
+        name = self._read_advise_name()
+        while True:
             if self.config.get("只咨询星标"):  # 只咨询星标开关开启时先判星标。
                 star_box = self._optional_box("box_advise_nikke_star")  # 星标区域（缺失视为未星标）。
                 if star_box is None or not self.is_feature_enabled(star_box):  # 当前角色未星标。
@@ -229,7 +237,10 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
                     self._advise_quick(quick_box)  # 点后按区域是否仍可用判断该角色是否咨询完。
                 elif consultable:  # 快速咨询不可用而普通咨询可用：降级走原流程。
                     self._advise_once(name, advise_box)  # 执行一次咨询：确认弹窗→对话→答题→跳过→回详情。
-            count = self._read_advise_count()  # 咨询次数分子（None 表示未识别到计数文本）。
+            spent = not skip and (quick or consultable)
+            count = self._read_advise_count(previous, spent=spent)
+            if count is not None or spent:
+                previous = count
             if count == 0:  # 咨询次数已用尽（0/10）。
                 self.log_info("咨询次数已用尽，咨询流程结束")  # 记录结束原因。
                 self._exit_advise_to_lobby()  # 返回大厅。
@@ -237,18 +248,22 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
             if count is None and not (consultable or quick):  # 计数读不出且两种咨询入口均不可用：连续多轮即视为次数已用尽。
                 unreadable += 1  # 累计连续轮数。
                 if unreadable >= _ADVISE_COUNT_UNREADABLE_MAX:  # 超过上限。
-                    self.log_warning("咨询次数区域连续无法识别且咨询入口均不可用，按次数用尽结束咨询流程")  # 记录结束原因。
+                    self._advise_pending = True
+                    self.log_warning("咨询次数连续无法识别且入口不可用，停止咨询")  # 记录结束原因。
                     self._exit_advise_to_lobby()  # 返回大厅。
                     return  # 由调用方标记完成。
             else:  # 任一信号恢复即重新计数。
                 unreadable = 0
             switched = self._switch_advise_nikke(name)  # 点击下一个切换角色（以名称变更为准）。
             if not switched:  # 重试用尽仍无法切换。
+                self._advise_pending = True
                 self.log_warning("无法切换到下一个咨询角色，咨询流程结束")  # 记录结束原因。
                 self._exit_advise_to_lobby()  # 返回大厅。
                 return  # 由调用方标记完成。
+            name = switched
             switches += 1  # 切换计数加一。
             if switches > _ADVISE_MAX_SWITCH:  # 超过切换上限，强行结束防止异常界面无限循环。
+                self._advise_pending = True
                 self.log_warning(f"切换角色超过 {_ADVISE_MAX_SWITCH} 次，强行结束咨询流程")  # 记录强行结束。
                 self._exit_advise_to_lobby()  # 返回大厅。
                 return  # 由调用方标记完成。
@@ -258,36 +273,49 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
         texts = self.ocr(box=box)  # 区域内 OCR 获取全部文本框。
         return texts[0].name if texts else ""  # 取第一个文本框作为角色名称。
 
-    def _switch_advise_nikke(self, name):  # 点击 advise_next 切换角色，返回是否确认切换成功。
-        next_box = self._box_or_fail("advise_next")  # 下一个按钮区域。
-        for _ in range(_ADVISE_NEXT_MAX_RETRY):  # 有限重试：弹窗遮挡或吞点击时清理后复核。
-            self.click_box(next_box, after_sleep=1)  # 点击下一个角色。
-            if self._is_advise_switched(name):  # 详情页特征在场且名字变更：切换成功。
-                return True  # 切换成功。
-            self.dismiss_all_popups(wait_for_popup=False, time_out=5)  # 清理可能压屏的遮罩弹窗。
-            if self._is_advise_switched(name):  # 复核：点击可能已生效只是被延迟弹出的遮罩盖住。
-                return True  # 复核确认切换成功，避免补点把已生效的切换再点一次跳过角色。
-        return False  # 重试用尽仍未切换成功。
+    def _switch_advise_nikke(self, name):
+        next_box = self._box_or_fail("advise_next")
+        for _ in range(_ADVISE_NEXT_MAX_RETRY):
+            self.click_box(next_box, after_sleep=1)
+            if current := self._switched_advise_name(name):
+                return current
+            self.dismiss_all_popups(wait_for_popup=False, time_out=5)
+            if current := self._switched_advise_name(name):
+                return current
+        return None
 
-    def _is_advise_switched(self, name):  # 确认已切到其他角色：详情页特征在场且 OCR 名字变更。
-        if not self.wait_screen("advise_nikke", time_out=2):  # 等待详情页特征就位（兼顾切换动画与遮罩压屏）。
-            return False  # 特征不在场：名字区域可能被遮罩文本污染（OCR 垃圾≠原名会误判），不可信。
-        return self._read_advise_name() != name  # 特征在场后才比较名字，避免遮罩污染造成假成功。
+    def _switched_advise_name(self, name):
+        if not self.wait_screen("advise_nikke", time_out=2):
+            return None
+        current = self._read_advise_name()
+        return current if current and current != name else None
 
-    def _read_advise_count(self):  # 读取咨询次数区域的计数分子；区域缺失或未识别到 X/10 计数返回 None。
-        box = self._optional_box("box_advise_count")  # 次数区域（缺失视为读不出）。
-        if box is None:  # 区域缺失。
-            return None  # 无法判读。
-        # 次数文本是细体小字，小图直读会把 "10" 的 1 吞掉识成 "0/0"，3 倍放大后各分辨率实测稳定。
-        texts = self.ocr(box=box, frame_processor=lambda image: cv2.resize(
-            image, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))  # 区域内放大后 OCR 获取计数文本。
-        joined = " ".join((item.name or "") for item in texts)  # 拼接全部识别文本。
-        matches = _ADVISE_COUNT_PATTERN.findall(joined)  # 提取全部计数的分子。
-        if not matches:  # OCR 未识别到任何计数（区域错位、计数文本未渲染或整段丢字）。
-            self.log_warning(f"咨询次数区域未识别到计数文本：raw='{joined}'")  # 打印原文以便定位。
-            return None  # 无法判读。
-        # 分子里的 O/o 归一为 0 后取最小值：任一分子的 0（OCR 常把 0 识成 O）都代表次数已用尽。
-        return min(int(m.replace("O", "0").replace("o", "0")) for m in matches)
+    @staticmethod
+    def _advise_digits(image):
+        digits = image[:, int(image.shape[1] * 0.55):]
+        gray = cv2.cvtColor(digits, cv2.COLOR_BGR2GRAY) if digits.ndim == 3 else digits
+        large = cv2.resize(gray, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+        binary = cv2.threshold(large, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
+        return cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)
+
+    def _read_advise_count(self, previous=None, spent=False):
+        box = self._optional_box("box_advise_count")
+        if box is None:
+            return None
+        allowed = set(range(11)) if previous is None else {previous, max(0, previous - int(spent))}
+        for index, processor in enumerate((lambda img: cv2.resize(img, None, fx=3, fy=3,
+                                                                 interpolation=cv2.INTER_CUBIC), self._advise_digits)):
+            if index:
+                self.next_frame()
+            joined = " ".join((item.name or "") for item in self.ocr(box=box, frame_processor=processor))
+            raw = joined.upper().replace("O", "0")
+            values = {int(n) for n in _ADVISE_COUNT_PATTERN.findall(raw) if len(n) <= 2}
+            if not values and index and previous is not None and (m := re.fullmatch(r"\s*(\d{1,2})10\s*", raw)):
+                values.add(int(m[1]))
+            if len(values) == 1 and values <= allowed:
+                return values.pop()
+        self.log_warning(f"咨询次数无法核实，最近可信次数 {previous}")
+        return None
 
     def _advise_quick(self, quick_box):  # 快速咨询：点击只弹 toast（不作处理），按区域是否仍可用判断该角色是否咨询完。
         for _ in range(_ADVISE_QUICK_MAX_RETRY):  # 有限重试：区域仍可用说明点击未生效，继续点击。

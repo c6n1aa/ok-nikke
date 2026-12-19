@@ -28,6 +28,7 @@ class EventCheckinMixin:
         # 仍在菜单页 = 未走到签到地点、切页失败，告警后直接回菜单页跳过领取。
         if not self.wait_until(lambda: not self.is_screen("event_main"),  # 轮询等菜单页消失 = 已切到签到页。
                                time_out=_SD_ARRIVE_TIMEOUT, settle_time=0):  # 到达等待窗口（切页即返回）。
+            self._checkin_pending = True
             self.log_warning("签到页未在预期时间内切换（仍在活动菜单页），跳过领取")  # 记录跳过原因。
             self._ensure_event_menu()  # 兜底回菜单页。
             return  # 结束签到流程。
@@ -42,6 +43,7 @@ class EventCheckinMixin:
             else:  # 按钮灰白 = 无可领奖励（今日已领完）。
                 self.log_info("签到奖励无可领取（按钮灰白，可能今日已领取）")  # 记录状态。
         else:  # 已切页但未识别到「全部领取」。
+            self._checkin_pending = True
             self.log_warning("签到奖励界面未在预期时间内出现（已切页但未识别到「全部领取」），跳过领取")  # 记录跳过原因。
         # 签到是独立整页界面（非模态窗）：点返回键回活动菜单页（已在菜单页则 no-op）。
         # 注意：不要用 dismiss_all_popups —— 签到界面「全部领取」与登录奖励面板判据同字，

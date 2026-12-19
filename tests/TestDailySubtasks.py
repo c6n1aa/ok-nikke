@@ -1,11 +1,16 @@
+import datetime
 import os
+import tempfile
 import unittest
 from unittest.mock import PropertyMock, patch
 
+import numpy as np
 from ok.feature.Box import Box
+from ok.task.exceptions import WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
 from src.config import config
+from src.game_time import GAME_TZ
 from src.tasks.HarvestTask import HarvestTask
 from src.tasks.OutpostDefenseTask import OutpostDefenseTask
 from tests.support.asserts import assert_called_once_semantic
@@ -81,7 +86,6 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("harvest", "day"))
 
     def test_abort_when_lobby_not_found(self):
-        from ok.task.exceptions import WaitFailedException
         self.task.config["收获友情点"] = True
         self.task.config["收取邮箱"] = True
         with patch.object(self.task, "ensure_screen", side_effect=WaitFailedException("lobby not found")), \
@@ -92,7 +96,6 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertFalse(self.task.is_done("harvest", "day"))
 
     def test_friend_flow_failure_recovered_and_skipped(self):
-        from ok.task.exceptions import WaitFailedException
         with patch.object(self.task, "ensure_screen"), \
                 patch.object(self.task, "dismiss_all_popups"), \
                 patch.object(self.task, "_recover_to_lobby", return_value=True), \
@@ -104,7 +107,7 @@ class TestHarvestTask(_DebugOffTestCase):
             self.task.run_harvest()
         self.assertGreaterEqual(friend_mock.call_count, 1)  # 失败后尝试过至少一次（含重试）。
         mailbox_mock.assert_called_once()  # 友情点失败不阻塞邮箱流程。
-        self.assertTrue(self.task.is_done("harvest", "day"))  # 全部子流程收尾后仍标记完成。
+        self.assertFalse(self.task.is_done("harvest", "day"))  # 全部子流程收尾后仍标记完成。
 
     def test_debug_mode_skips_done_state(self):
         with patch.object(self.task, '_in_debug', return_value=True):
@@ -233,7 +236,6 @@ class TestHarvestTask(_DebugOffTestCase):
         open_mock.assert_called_once()
 
     def test_combined_step_raises_when_modal_not_closed(self):
-        from ok.task.exceptions import WaitFailedException
         # 关闭失败（页签文字仍在）时画面还是模态窗，翻页拖拽会落在面板上，必须中止交给 try_step 恢复。
         with patch.object(self.task, "_pass_multi", return_value=True), \
                 patch.object(self.task, "_open_pass_modal", return_value=(True, 0)), \
@@ -280,7 +282,6 @@ class TestHarvestTask(_DebugOffTestCase):
             self.assertEqual((225, 42), self.task._pass_click_point(dot))  # x = 200+25；y = 6 + round(48*0.75) = 42。
 
     def test_open_pass_modal_raises_when_tab_text_missing(self):
-        from ok.task.exceptions import WaitFailedException
         with patch.object(self.task, "find_red_dot", return_value=_fake_box("dot")), \
                 patch.object(self.task, "get_box_by_name",
                              side_effect=lambda name: _fake_box(name, 200, 300, 50, 60)), \
@@ -306,6 +307,7 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertEqual(0, swipes)
 
     def test_open_pass_modal_multi_flips_until_red_dot(self):
+        self.enterContext(patch.object(self.task, "_pass_banner", return_value=None))
         icon = _fake_box("pass_switch", 30, 100, 30, 24)
         with patch.object(self.task, "find_red_dot",
                           side_effect=[None, None, _fake_box("dot")]) as dot_mock, \
@@ -325,7 +327,20 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertEqual(3, dot_mock.call_count)  # 每次翻页后重新检测红点。
         assert_called_once_semantic(click_mock, 110, 54)  # x 取 box_pass_area 中心(100+10)，y = 红点中心(1+5) + 标定偏移 48（测试环境无帧，缩放比按标定值 1.0）。
 
+    def test_pass_rotation_or_stuck(self):
+        a = np.full((8, 8, 3), 20, np.uint8)
+        b = np.full_like(a, 150)
+        for frames, pending in [([a, b, a], False), ([a, a, a], True)]:
+            self.task._pass_pending = False
+            with patch.object(self.task, "_pass_banner", side_effect=frames), \
+                    patch.object(self.task, "find_red_dot", return_value=None), \
+                    patch.object(self.task, "_swipe_pass_page") as swipe:
+                self.assertEqual((False, 2), self.task._open_pass_modal(0, True))
+            self.assertEqual(2, swipe.call_count)
+            self.assertEqual(pending, self.task._pass_pending)
+
     def test_open_pass_modal_multi_caps_at_limit(self):
+        self.enterContext(patch.object(self.task, "_pass_banner", return_value=None))
         icon = _fake_box("pass_switch", 30, 100, 30, 24)
         with patch.object(self.task, "find_red_dot", return_value=None), \
                 patch.object(self.task, "get_box_by_name",
@@ -360,7 +375,6 @@ class TestHarvestTask(_DebugOffTestCase):
         up_mock.assert_called_once()  # 终点以最高速度松开。
 
     def test_swipe_pass_page_raises_without_switch_icon(self):
-        from ok.task.exceptions import WaitFailedException
         with patch.object(self.task, "_find_pass_icon", return_value=None), \
                 patch.object(self.task, "mouse_down", side_effect=AssertionError("无图标不应开始拖拽")):
             with self.assertRaises(WaitFailedException):
@@ -457,6 +471,65 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         _isolate_task_config(self.task, 'OutpostDefenseTask')
         self.task.clear_done("outpost_defense")
 
+    def _isolated_budget(self, limit=1):
+        folder = self.enterContext(tempfile.TemporaryDirectory(dir=_TEST_CONFIG_DIR))
+        self.enterContext(patch.object(self.task.config, "config_file", os.path.join(folder, "test.json")))
+        self.task.config["使用珠宝歼灭次数"] = limit
+        self.task._wipe_uncertain = False
+
+    def test_pending_gem_survives_interrupted_confirmation_and_clear(self):
+        self._isolated_budget()
+        with patch.object(self.task, "_remaining", return_value=10), \
+                patch.object(self.task, "wait_click_feature"), \
+                patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
+                patch.object(self.task, "click_box", side_effect=WaitFailedException("断线")) as click:
+            with self.assertRaises(WaitFailedException):
+                self.task._submit_gem()
+            self.task.clear_done_all()
+            self.task._wipe_uncertain = False
+            with patch.object(self.task, "_in_debug", return_value=True):
+                self.assertFalse(self.task._submit_gem())
+                self.assertTrue(self.task._wipe_uncertain)
+                self.assertEqual("limit", self.task._gem_budget(9))
+            self.assertEqual(1, click.call_count)
+
+    def test_confirmed_gem_claim_failure_does_not_repeat_payment(self):
+        self._isolated_budget()
+        with patch.object(self.task, "ensure_screen"), patch.object(self.task, "sleep"), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True), \
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "_click_outpost_defense"), \
+                patch.object(self.task, "_open_wipe_out_dialog", return_value="gem"), \
+                patch.object(self.task, "_remaining", side_effect=[10, 9, 10]), \
+                patch.object(self.task, "wait_click_feature", side_effect=[True, WaitFailedException("领奖"), True]), \
+                patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss:
+            self.task.run()
+        self.assertEqual(1, sum(getattr(c.args[0], "name", "") == "confirm" for c in click.call_args_list))
+        dismiss.assert_any_call(time_out=10)
+        dismiss.assert_any_call(time_out=5)
+        self.assertTrue(self.task.is_done("outpost_defense"))
+
+    def test_budget_uses_game_day_and_includes_manual_spend(self):
+        self._isolated_budget(2)
+        before = datetime.datetime(2026, 1, 2, 4, 59, tzinfo=GAME_TZ)
+        with patch.object(self.task, "_now_game", return_value=before):
+            self.assertEqual("limit", self.task._gem_budget(8))
+            self.assertEqual("limit", self.task._gem_budget(10))
+        with patch.object(self.task, "_now_game", return_value=before + datetime.timedelta(minutes=1)):
+            self.assertEqual("allowed", self.task._gem_budget(10, reserve=True))
+            self.assertEqual("pending", self.task._gem_budget(10))
+            self.assertEqual("allowed", self.task._gem_budget(9))
+
+    def test_unknown_gem_count_never_submits(self):
+        self._isolated_budget()
+        with patch.object(self.task, "_remaining", return_value=None), \
+                patch.object(self.task, "wait_click_feature") as click:
+            self.assertFalse(self.task._submit_gem())
+        click.assert_not_called()
+        self.assertTrue(self.task._wipe_uncertain)
+
     def test_config_default(self):
         self.assertEqual(0, self.task.default_config["使用珠宝歼灭次数"])
 
@@ -500,7 +573,6 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("outpost_defense", "day"))
 
     def test_abort_when_lobby_not_found(self):
-        from ok.task.exceptions import WaitFailedException
         with patch.object(self.task, "ensure_screen", side_effect=WaitFailedException("lobby not found")), \
                 patch.object(self.task, "_wipe_out_free", side_effect=AssertionError("不应执行免费歼灭")), \
                 patch.object(self.task, "_wipe_out_with_gem", side_effect=AssertionError("不应执行珠宝歼灭")):
@@ -514,7 +586,6 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
             self.assertFalse(self.task.is_done("outpost_defense", "day"))
 
     def test_click_entry_clicks_annotated_region_center(self):
-        from ok.feature.Box import Box
         fake_box = Box(623, 1122, 90, 26, confidence=1, name='outpost_defense')
         with patch.object(self.task, 'get_box_by_name', return_value=fake_box) as get_mock, \
                 patch.object(self.task, 'click_box') as click_mock:
@@ -531,7 +602,6 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         self.assertAlmostEqual(cy, 1135, delta=15)
 
     def test_click_entry_raises_when_region_missing(self):
-        from ok.task.exceptions import WaitFailedException
         with patch.object(self.task, 'get_box_by_name', return_value=None), \
                 patch.object(self.task, 'sleep'):
             with self.assertRaises(WaitFailedException):

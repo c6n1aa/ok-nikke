@@ -62,6 +62,7 @@ class TestEventTask(_DebugOffTestCase):
         super().setUp()
         _isolate_task_config(self.task, 'EventTask')
         self.task.clear_done('event')
+        self.task._event_pending = False
         for key in ('签到', '剧情', '扫荡', '扫荡关卡', '挑战', '任务', '商店', '小游戏', '剧情模式'):
             self.task.config[key] = self.task.default_config[key]
         exit_patcher = patch.object(self.task, '_exit_to_lobby')  # 拦截收尾返回大厅步骤，避免测试触碰真实窗口。
@@ -240,8 +241,7 @@ class TestEventTask(_DebugOffTestCase):
         probe_mock.assert_called_once_with(row)
         self.assertTrue(self.task.is_done(event_done_key(event_identity('key1')), 'day'))  # 处理完落身份键。
 
-    def test_process_event_list_marks_unmatched_event_done(self):
-        # 全部位置都没匹配到卡片（保底包过期/活动未上架）：告警 + 按本日已处理落盘，避免每次运行空扫列表。
+    def test_process_event_list_keeps_unmatched_event_pending(self):
         event = _fake_event('key1', '活动A', 'https://cdn/x.png')
         with patch.object(self.task, '_pending_events', return_value=[event]), \
                 patch.multiple(self.task, **self._list_nav()), \
@@ -251,7 +251,7 @@ class TestEventTask(_DebugOffTestCase):
             self.task._process_event_list()
         warn_mock.assert_called_once()  # 只告警一次（汇总）。
         self.assertIn('key1', warn_mock.call_args.args[0])
-        self.assertTrue(self.task.is_done(event_done_key(event_identity('key1')), 'day'))
+        self.assertFalse(self.task.is_done(event_done_key(event_identity('key1')), 'day'))
 
     def test_process_event_list_skips_done_event_in_same_day(self):
         # 同日在架两个活动：A 已完成时只处理 B（旧聚合键会把 B 一起挡掉）。
@@ -715,6 +715,8 @@ class TestEventTask(_DebugOffTestCase):
             self.assertIsNone(self.task._locate_event_row(event))  # 到底仍未命中返回 None。
 
     def test_run_event_subflows_small_event_scenario(self):
+        self.enterContext(patch.object(self.task, '_wait_outcome', side_effect=lambda probe, **kw: probe()))
+        self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         # 小活动场景：签到/商店探测不到（None 不报错不阻塞），剧情/挑战/任务正常执行。
         def probe(label):
             return label in ('剧情', '挑战', '任务')
@@ -740,7 +742,66 @@ class TestEventTask(_DebugOffTestCase):
             self.task._run_event_subflows()
         probe_mock.assert_not_called()  # 第一个子流程前就中止。
 
+    def test_failed_story_returns_from_stage_before_challenge(self):
+        page = "event_main"
+        steps = []
+
+        def step(fn, **kwargs):
+            nonlocal page
+            steps.append(kwargs["name"])
+            if kwargs["name"] == "剧情":
+                page = "event_stage_page"
+                return False
+            self.assertEqual("event_main", page)
+            return True
+
+        def transition(screen, **kwargs):
+            nonlocal page
+            self.assertEqual("event_stage_page", page)
+            self.assertEqual(self.task._click_back_to_menu, kwargs["click"])
+            page = screen
+
+        with patch.object(self.task, "_do_checkin"), patch.object(self.task, "_do_minigame"), \
+                patch.object(self.task, "try_step", side_effect=step), \
+                patch.object(self.task, "is_screen", side_effect=lambda screen: screen == page), \
+                patch.object(self.task, "_probe_entry", return_value=True), \
+                patch.object(self.task, "_entry_locked_skip", return_value=False), \
+                patch.object(self.task, "_detail_page_open", return_value=False), \
+                patch.object(self.task, "transition", side_effect=transition) as back, \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
+                patch.object(self.task, "_nav_to_event_main") as reenter:
+            self.task._run_event_subflows()
+        back.assert_called_once()
+        reenter.assert_not_called()
+        self.assertEqual(["剧情", "挑战", "任务"], steps)
+        self.assertTrue(self.task._event_pending)
+
+    def test_failed_story_aborts_if_menu_not_confirmed(self):
+        with patch.object(self.task, "_do_checkin"), patch.object(self.task, "try_step", return_value=False), \
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "_probe_entry", return_value=True), \
+                patch.object(self.task, "_ensure_event_menu"), \
+                patch.object(self.task, "_wait_outcome", return_value=None), \
+                patch.object(self.task, "_do_challenge") as challenge:
+            self.task._run_event_subflows()
+        challenge.assert_not_called()
+        self.assertTrue(self.task._event_pending)
+
+    def test_story_lobby_reentry_requires_known_event(self):
+        with patch.object(self.task, "_probe_event_context", return_value=False), \
+                patch.object(self.task, "_current_event", None), \
+                patch.object(self.task, "is_screen", side_effect=lambda screen: screen == "lobby"), \
+                patch.object(self.task, "_nav_to_event_main") as nav, \
+                patch.object(self.task, "_wait_outcome", return_value="menu"):
+            self.assertFalse(self.task._resume_after_story(False))
+            nav.assert_not_called()
+            self.task._current_event = _fake_event("key1", "活动A", "https://cdn/x.png")
+            self.assertTrue(self.task._resume_after_story(False))
+            nav.assert_called_once()
+
     def test_run_event_subflows_large_event_scenario(self):
+        self.enterContext(patch.object(self.task, '_wait_outcome', side_effect=lambda probe, **kw: probe()))
+        self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         # 大活动场景：签到/剧情/挑战/任务全部探测到并各执行一次。
         def probe(label):
             return label in ('签到', '剧情', '挑战', '任务')
@@ -827,6 +888,7 @@ class TestEventTask(_DebugOffTestCase):
             self.task._do_checkin()
 
     def test_do_checkin_marks_identity_key_after_success(self):
+        self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         self.task.config['签到'] = True
         self._authoritative_identity('key1')
         with patch.object(self.task, '_probe_entry', return_value=True), \
@@ -835,6 +897,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertTrue(self.task.is_done(event_done_key(event_identity('key1'), 'checkin'), 'day'))
 
     def test_do_checkin_does_not_mark_when_flow_fails(self):
+        self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         self.task.config['签到'] = True
         self._authoritative_identity('key1')
         with patch.object(self.task, '_probe_entry', return_value=True), \
@@ -850,13 +913,14 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, 'try_step', side_effect=AssertionError('已完成不应执行')):
             self.task._do_shop()
 
-    def test_do_shop_marks_identity_key_after_success(self):
+    def test_unsupported_shop_does_not_mark_done(self):
+        self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         self.task.config['商店'] = True
         self._authoritative_identity('key1')
         with patch.object(self.task, '_probe_entry', return_value=True), \
                 patch.object(self.task, 'try_step', return_value=True):
             self.task._do_shop()
-        self.assertTrue(self.task.is_done(event_done_key(event_identity('key1'), 'shop'), 'day'))
+        self.assertFalse(self.task.is_done(event_done_key(event_identity('key1'), 'shop'), 'day'))
 
     def test_subflow_keys_isolated_per_event(self):
         # 身份键按活动隔离：A 的签到完成不影响 B 的判定（旧聚合键会串台）。
@@ -1275,6 +1339,7 @@ class TestEventTask(_DebugOffTestCase):
         warn_mock.assert_called_once()  # 关不掉时仅告警，不抛异常。
 
     def test_claim_mission_rewards_returns_when_button_disabled(self):
+        self.enterContext(patch.object(self.task, '_mission_feedback', return_value=('active', None)))
         claim = self._claim_all_box()
         with patch.object(self.task, '_find_claim_all', return_value=claim), \
                 patch.object(self.task, 'is_feature_enabled', return_value=False), \
@@ -1283,6 +1348,7 @@ class TestEventTask(_DebugOffTestCase):
             self.task._claim_mission_rewards()
 
     def test_claim_mission_rewards_stops_when_claim_text_missing(self):
+        self.enterContext(patch.object(self.task, '_mission_feedback', return_value=('active', None)))
         with patch.object(self.task, '_find_claim_all', return_value=None), \
                 patch.object(self.task, 'click_box', side_effect=AssertionError('未识别到按钮不应点击')), \
                 patch.object(self.task, 'wait_until', side_effect=AssertionError('未识别到按钮不应推进领取节奏')), \
@@ -1291,6 +1357,7 @@ class TestEventTask(_DebugOffTestCase):
         warn_mock.assert_called_once()
 
     def test_claim_mission_rewards_paces_on_second_stage_ready(self):
+        self.enterContext(patch.object(self.task, '_mission_feedback', return_value=('active', None)))
         # 每日任务栏目是两段式（第一段领积分不弹遮罩）：点完按「重新可领」推进，不要求必须出遮罩。
         claim = self._claim_all_box()
         with patch.object(self.task, '_find_claim_all', return_value=claim), \
@@ -1309,6 +1376,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertTrue(callable(kwargs['pre_action']))  # 等待期间仍清掉可能弹出的奖励遮罩。
 
     def test_claim_mission_rewards_continues_when_second_stage_late(self):
+        self.enterContext(patch.object(self.task, '_mission_feedback', return_value=('active', None)))
         # 第二段晚到（wait_until 未确认到「重新可领」）不提前停止：静默进入下一轮，由灰白判态兜底收尾。
         claim = self._claim_all_box()
         with patch.object(self.task, '_find_claim_all', return_value=claim), \
@@ -1320,6 +1388,7 @@ class TestEventTask(_DebugOffTestCase):
         wait_mock.assert_called_once()  # 点击后仍等待第二段就绪，超时不立即停止。
 
     def test_claim_mission_rewards_hits_click_limit(self):
+        self.enterContext(patch.object(self.task, '_mission_feedback', return_value=('active', None)))
         from src.tasks.event._const import _MISSION_CLAIM_MAX_CLICKS
         claim = self._claim_all_box()
         with patch.object(self.task, '_find_claim_all', return_value=claim), \
@@ -1635,12 +1704,12 @@ class TestEventTask(_DebugOffTestCase):
 
     def test_run_quick_battle_pulls_max_and_confirms(self):
         # 快速战斗链：点按钮 → 等次数弹窗 → 拉满 → 开始 → 等结算 → 点结算确认。
-        from src.tasks.event._const import _SWEEP_PAGE_FEATURE, _SWEEP_START_BOX
+        from src.tasks.event._const import _SWEEP_START_BOX
         quick = self._challenge_quick_box()
         max_btn = Box(1424, 991, 75, 44, confidence=1, name='custom_quick_battle_max')
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
         with patch.object(self.task, 'click_box') as click_mock, \
-                patch.object(self.task, 'wait_feature') as wait_mock, \
+                patch.object(self.task, '_wait_quick_landing', return_value='count') as wait_mock, \
                 patch.object(self.task, 'find_one', return_value=max_btn), \
                 patch.object(self.task, 'wait_battle_finish', return_value=('success', confirm)):
             result = self.task._run_quick_battle(quick, label='挑战')
@@ -1649,12 +1718,12 @@ class TestEventTask(_DebugOffTestCase):
         assert_any_call_semantic(click_mock, max_btn)  # 拉满次数。
         assert_any_call_semantic(click_mock, _SWEEP_START_BOX)  # 点开始。
         assert_any_call_semantic(click_mock, confirm)  # 点结算确认。
-        self.assertEqual(_SWEEP_PAGE_FEATURE, wait_mock.call_args.args[0])  # 等次数弹窗就位。
+        wait_mock.assert_called_once_with()  # 等次数弹窗就位。
 
     def test_run_quick_battle_timeout_raises(self):
         quick = self._challenge_quick_box()
         with patch.object(self.task, 'click_box'), \
-                patch.object(self.task, 'wait_feature'), \
+                patch.object(self.task, '_wait_quick_landing', return_value='count'), \
                 patch.object(self.task, 'find_one', return_value=None), \
                 patch.object(self.task, 'wait_battle_finish', return_value=(None, None)):
             self.assertRaises(WaitFailedException, self.task._run_quick_battle, quick)
@@ -2110,6 +2179,7 @@ class TestEventTask(_DebugOffTestCase):
             self.assertEqual([story1], self.task._story_entry_boxes())
 
     def test_enter_story_sub_page_falls_back_to_story_i_when_story_ii_locked(self):
+        self.enterContext(patch.object(self.task, '_entry_locked', return_value=False))
         # STORY II 未开放（点开不切页）→ 回落 STORY I；STORY I 成功后不再点第二个之后的候选。
         story2 = Box(60, 10, 30, 10, confidence=1, name='STORY II')
         story1 = Box(60, 50, 30, 10, confidence=1, name='STORY I')
@@ -2120,6 +2190,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual([story2, story1], [c.args[0] for c in try_mock.call_args_list])  # 按优先级逐个尝试。
 
     def test_enter_story_sub_page_returns_to_menu_before_next_candidate(self):
+        self.enterContext(patch.object(self.task, '_entry_locked', return_value=False))
         # 点锁定入口落在别的页面：先退回菜单页再试下一个候选。
         story2 = Box(60, 10, 30, 10, confidence=1, name='STORY II')
         story1 = Box(60, 50, 30, 10, confidence=1, name='STORY I')
@@ -2131,6 +2202,7 @@ class TestEventTask(_DebugOffTestCase):
         menu_mock.assert_called_once()  # 只在落点异常时补退一级。
 
     def test_enter_story_sub_page_raises_when_all_entries_unavailable(self):
+        self.enterContext(patch.object(self.task, '_entry_locked', return_value=False))
         story2 = Box(60, 10, 30, 10, confidence=1, name='STORY II')
         with patch.object(self.task, '_story_entry_boxes', return_value=[story2]), \
                 patch.object(self.task, '_try_enter_story_sub_page', return_value=False), \
@@ -2226,6 +2298,7 @@ class TestEventTask(_DebugOffTestCase):
     # ---- 可推关卡定位（界面后验：自下而上点开候选行，看详情页「战斗」是否可用） ----
 
     def test_open_pushable_stage_uses_current_screen(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 进关卡页游戏会自动定位到当前进度关：只看当前屏，不滚动也不跨屏扫描。
         box = Box(950, 342, 729, 867, confidence=1, name='stage_list')
         rows = [self._story_row('1-04'), self._story_row('1-05')]
@@ -2239,6 +2312,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual(rows, open_mock.call_args.args[0])  # 当前屏候选行交给点开流程。
 
     def test_open_pushable_stage_returns_false_when_no_row_pushable(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 当前屏有候选行但都点不出可推的关（已全通或未开放）= 本地区推完了。
         box = Box(950, 342, 729, 867, confidence=1, name='stage_list')
         with patch.object(self.task, '_stage_list_box', return_value=box), \
@@ -2248,6 +2322,7 @@ class TestEventTask(_DebugOffTestCase):
             self.assertFalse(self.task._open_pushable_stage())
 
     def test_open_pushable_stage_warns_when_current_screen_empty(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 当前屏一行都没解析出（OCR 漏检/页面未就绪）：不滚动找，但按告警记（与「有行但都不可推」分开）。
         box = Box(950, 342, 729, 867, confidence=1, name='stage_list')
         with patch.object(self.task, '_stage_list_box', return_value=box), \
@@ -2260,11 +2335,13 @@ class TestEventTask(_DebugOffTestCase):
         self.assertTrue(any('未解析出任何关卡行' in call.args[0] for call in warn_mock.call_args_list))
 
     def test_open_pushable_stage_returns_false_without_region(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         with patch.object(self.task, '_stage_list_box', return_value=None), \
                 patch.object(self.task, '_stage_rows', side_effect=AssertionError('区域缺失不应解析')):
             self.assertFalse(self.task._open_pushable_stage())
 
     def test_open_first_pushable_tries_bottom_up(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 列表顺序 = 解锁顺序：最下面的候选行最接近当前进度关，从它开始往上试，命中即停。
         rows = [self._story_row('1-04'), self._story_row('1-05'), self._story_row('1-06')]
         with patch.object(self.task, '_open_row_for_push', side_effect=[False, True]) as open_mock:
@@ -2272,6 +2349,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual(['1-06', '1-05'], [call.args[0].stage_id for call in open_mock.call_args_list])
 
     def test_open_first_pushable_skips_rows_without_id(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 编号补不出来的行点不中（行框是围绕编号块切的），直接跳过。
         rows = [event_stage.StageRef(stage_id=None, box=(950, 400, 1679, 520), source='number'),
                 self._story_row('1-05')]
@@ -2280,10 +2358,12 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual(['1-05'], [call.args[0].stage_id for call in open_mock.call_args_list])
 
     def test_open_first_pushable_returns_false_when_all_rows_fail(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         with patch.object(self.task, '_open_row_for_push', return_value=False):
             self.assertFalse(self.task._open_first_pushable([self._story_row('1-04')]))
 
     def test_open_first_pushable_stops_when_row_cannot_be_judged(self):
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 判不了可推性（详情页区域特征缺失）：每行都会卡在同一处，不再把整屏关卡点一遍。
         rows = [self._story_row('1-04'), self._story_row('1-05')]
         with patch.object(self.task, '_open_row_for_push', return_value=None) as open_mock:
@@ -2358,6 +2438,9 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual('event_stage_1-05', box.name)
 
     def test_push_stages_chains_until_next_stage_disabled(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 结算「下一关」可用则续战（循环），不可用则点结算按钮结束并断言回到关卡页。
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
         next_box = Box(200, 200, 20, 10, confidence=1, name='next')
@@ -2379,6 +2462,9 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
     def test_push_stages_stops_on_failed_battle(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         back = Box(300, 300, 20, 10, confidence=1, name='failed_back')
         with patch.object(self.task, 'click_box') as click_mock, \
                 patch.object(self.task, '_open_pushable_stage', return_value=True), \
@@ -2392,6 +2478,9 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
     def test_push_stages_timeout_raises(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         with patch.object(self.task, 'click_box'), \
                 patch.object(self.task, '_open_pushable_stage', return_value=True), \
                 patch.object(self.task, '_skip_story_if_present'), \
@@ -2401,6 +2490,9 @@ class TestEventTask(_DebugOffTestCase):
             self.assertRaises(WaitFailedException, self.task._push_stages)
 
     def test_push_stages_returns_true_when_no_row_is_pushable(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 候选行都点不出可推的关（已通关不可重复挑战/未解锁/门票耗尽）：不进战斗等待，直接收工返回。
         with patch.object(self.task, '_open_pushable_stage', return_value=False), \
                 patch.object(self.task, 'click_box', side_effect=AssertionError('无可推关卡不应点击')), \
@@ -2409,6 +2501,9 @@ class TestEventTask(_DebugOffTestCase):
             self.assertTrue(self.task._push_stages())
 
     def test_push_stages_opens_stage_and_chains(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 完整一次推图：点候选行 → 详情页「战斗」可用 → 点「战斗」进战斗链 → 结算确认后收尾。
         from src.tasks.event._const import _STAGE_LIST_BOX
         list_box = Box(950, 342, 729, 867, confidence=1, name=_STAGE_LIST_BOX)
@@ -2435,6 +2530,9 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
     def test_push_stages_closes_detail_page_and_stops_when_battle_disabled(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 详情页「战斗」灰白（门票耗尽/已通关不可重复挑战）：逐行往上试，全不可推就收工（不进战斗等待）。
         list_box = Box(950, 342, 729, 867, confidence=1, name='list')
         battle_box = Box(1340, 1283, 80, 106, confidence=1, name='box_stage_detail_battle')
@@ -2455,6 +2553,9 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual(2, close_mock.call_count)  # 每行判态后都关页回列表。
 
     def test_push_stages_stops_when_battle_region_missing(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 详情页「战斗」区域解析不出（coco 缺失）：告警 + 关页，不再把整屏关卡点一遍。
         list_box = Box(950, 342, 729, 867, confidence=1, name='list')
         with patch.object(self.task, '_stage_list_box', return_value=list_box), \
@@ -2472,6 +2573,9 @@ class TestEventTask(_DebugOffTestCase):
         self.assertTrue(any('box_stage_detail_battle' in call.args[0] for call in warn_mock.call_args_list))
 
     def test_push_stages_stops_at_battle_cap(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 安全上限：结算按钮持续判可用时不得死循环，达到上限即停止推图。
         from src.tasks.event._const import _STORY_MAX_BATTLES
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
@@ -2549,6 +2653,9 @@ class TestEventTask(_DebugOffTestCase):
             self.assertFalse(self.task._field_changed_stop())  # 仍在关卡流程。
 
     def test_push_stages_returns_false_when_field_changed(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 跳过剧情后已换地区：点掉按钮/或已在活动地区页 → 本轮返回 False，不再等战斗、不断言关卡页。
         with patch.object(self.task, 'click_box'), \
                 patch.object(self.task, '_open_pushable_stage', return_value=True), \
@@ -2560,6 +2667,9 @@ class TestEventTask(_DebugOffTestCase):
         changed_mock.assert_called_once()
 
     def test_push_stages_returns_false_when_field_changed_right_after_next_stage(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 实机补充：点「下一关」之后就直接切地区（不经过剧情/战斗）→ 紧跟的这次判定必须拦住，不能等满 240s。
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
         next_box = Box(200, 200, 20, 10, confidence=1, name='next')
@@ -2576,6 +2686,9 @@ class TestEventTask(_DebugOffTestCase):
         self.assertNotIn('confirm', [box.name for box in [call.args[0] for call in click_mock.call_args_list]])  # 没点结算返回。
 
     def test_push_stages_returns_true_on_normal_end(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
         with patch.object(self.task, 'click_box'), \
                 patch.object(self.task, '_open_pushable_stage', return_value=True), \
@@ -2588,6 +2701,9 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
     def test_push_stages_returns_false_when_field_changed_after_battle_timeout(self):
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_wait_outcome', return_value='story'))
+        self.enterContext(patch.object(self.task, '_stage_layout', return_value=None))
         # 兜底：换地区提示比预想晚出现（战斗没开起来）→ 战斗等待超时后再判一次，别白等满超时又判失败。
         with patch.object(self.task, 'click_box'), \
                 patch.object(self.task, '_open_pushable_stage', return_value=True), \
@@ -2723,6 +2839,7 @@ class TestEventTask(_DebugOffTestCase):
             self.task._do_story()
 
     def test_do_story_runs_when_sweep_only(self):
+        self.enterContext(patch.object(self.task, '_resume_after_story', return_value=True))
         self.task.config['剧情'] = False
         self.task.config['扫荡'] = True
         with patch.object(self.task, '_probe_entry', return_value=True), \
@@ -2760,6 +2877,219 @@ class TestEventTask(_DebugOffTestCase):
         sweep_mock.assert_called_once_with('1-09')  # 用配置的扫荡关卡。
         self.assertEqual(['event_stage_page', 'event_main'],
                          [call.args[0] for call in transition_mock.call_args_list])  # 仍进关卡页并回菜单页。
+
+    def test_target_search_uses_actual_numbers_in_both_directions_and_gaps(self):
+        target = self._story_row("1-11")
+        for ids, direction in [((4, 5, 6), "down"), ((12, 13, 14), "up"), ((9, 10, 12), "gap")]:
+            rows = [self._story_row(f"1-{n:02d}") for n in ids]
+            with self.subTest(ids=ids), patch.object(self.task, "_stage_list_box", return_value=object()), \
+                    patch.object(self.task, "_stage_layout", return_value=None), \
+                    patch.object(self.task, "_stage_rows", side_effect=[rows, [target]]), \
+                    patch.object(self.task, "next_frame") as refresh, \
+                    patch.object(self.task, "_scroll_list_down", return_value=True) as down, \
+                    patch.object(self.task, "_scroll_area", return_value=1) as up, \
+                    patch.object(self.task, "_scroll_list_to_top") as top:
+                self.assertIs(target, self.task._locate_stage_row("1-11"))
+            self.assertEqual(direction == "up", up.called)
+            self.assertEqual(direction == "down", down.called)
+            self.assertEqual(direction == "gap", refresh.called)
+            top.assert_not_called()
+
+    def test_unreliable_numbers_never_direct_scroll(self):
+        first = self._story_row("1-06")
+        for other in [event_stage.StageRef("1-07", first.box, event_stage.SOURCE_SEQUENCE),
+                      self._story_row("1-05"), self._story_row("1-13")]:
+            self.assertIsNone(self.task._stage_direction([first, other], "1-11"))
+
+    def test_stuck_direction_falls_back_once(self):
+        rows = [self._story_row("1-04"), self._story_row("1-05")]
+        with patch.object(self.task, "_stage_list_box", return_value=object()), \
+                patch.object(self.task, "_stage_layout", return_value=None), \
+                patch.object(self.task, "_stage_rows", return_value=rows), \
+                patch.object(self.task, "_scroll_list_down", return_value=False) as down, \
+                patch.object(self.task, "_scroll_list_to_top") as top:
+            self.assertIsNone(self.task._locate_stage_row("1-11"))
+        top.assert_called_once()
+        self.assertEqual(2, down.call_count)
+
+    def test_unlock_keeps_selected_mode_and_discards_old_rows(self):
+        old = self._story_row("1-12")
+        new = self._story_row("1-05")
+        notice = Box(50, 50, 10, 10, name="点击继续")
+        with patch.object(self.task, "_stage_list_box", return_value=object()), \
+                patch.object(self.task, "_stage_layout", side_effect=[1, 2, 2, 2, 2]), \
+                patch.object(self.task, "_region_changed", side_effect=lambda a, b: a != b), \
+                patch.object(self.task, "_stage_rows", side_effect=[[old], [new]]) as read, \
+                patch.object(self.task, "_unlock_notice", return_value=notice), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "_wait_outcome", return_value="ready"), \
+                patch.object(self.task, "_open_row_for_push", return_value=True) as opened:
+            self.assertTrue(self.task._open_pushable_stage())
+        click.assert_called_once_with(notice, after_sleep=1)
+        self.assertEqual(2, read.call_count)
+        opened.assert_called_once_with(new)
+
+    def test_list_after_results_skips_both_waits(self):
+        with patch.object(self.task, "_wait_outcome", return_value="list"), \
+                patch.object(self.task, "_skip_story_if_present") as story, \
+                patch.object(self.task, "_field_changed_stop") as field:
+            self.assertEqual("list", self.task._after_story_result())
+        story.assert_not_called()
+        field.assert_not_called()
+
+    def test_quick_battle_direct_result_and_normal_battle(self):
+        for landing, timeout in [("result", 30), ("battle", 240)]:
+            with self.subTest(landing=landing), patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "_wait_quick_landing", return_value=landing), \
+                    patch.object(self.task, "wait_battle_finish", return_value=("success", "confirm")) as battle:
+                self.assertEqual("success", self.task._run_quick_battle("quick"))
+            self.assertEqual(["quick", "confirm"], [c.args[0] for c in click.call_args_list])
+            self.assertEqual(timeout, battle.call_args.kwargs["time_out"])
+
+    def test_sweep_rejects_different_detail_before_click(self):
+        with patch.object(self.task, "_prepare_stage_list", return_value=None), \
+                patch.object(self.task, "_locate_stage_row", return_value=self._story_row("1-11")), \
+                patch.object(self.task, "click_box"), patch.object(self.task, "wait_feature", return_value=True), \
+                patch.object(self.task, "_detail_stage_id", return_value="1-09"), \
+                patch.object(self.task, "save_failure_screenshot") as screenshot, \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()) as recheck, \
+                patch.object(self.task, "_close_stage_detail") as close, \
+                patch.object(self.task, "_run_quick_battle") as quick:
+            self.task._sweep_stage("1-11")
+        self.assertTrue(self.task._event_pending)
+        self.assertEqual(0.4, recheck.call_args.kwargs["stable"])
+        screenshot.assert_called_once_with("扫荡关卡核对")
+        close.assert_called_once()
+        quick.assert_not_called()
+
+    def test_detail_id_does_not_truncate_ocr_letters(self):
+        for text in ("1-1IEVENT", "1-1lEVENT", "1-I1 EVENT", "1-II EVENT", "1-11", "１－１１ＥＶＥＮＴ"):
+            with self.subTest(text=text):
+                self.assertEqual({"1-11"}, self.task._detail_ids(["歼灭战", text, "27900", "11"]))
+        self.assertEqual({"1-01"}, self.task._detail_ids(["1-01 EVENT"]))
+        self.assertEqual({"1-07", "1-09"}, self.task._detail_ids(["1-07", "1-09EVENT"]))
+        self.assertFalse(self.task._detail_ids(["1-1INVALID", "1-111", "0/5", "11"]))
+
+    def test_story_sweep_then_challenge_from_daily_ocr(self):
+        self.task.config["剧情"] = True
+        actions = []
+        self.enterContext(patch.multiple(
+            self.task, is_screen=lambda name: True, _probe_entry=lambda s: s in ("剧情", "挑战", "任务"),
+            _entry_locked_skip=lambda label: False, try_step=lambda fn, **kw: fn() or True,
+            _enter_stage_page=MagicMock(), _push_stages=lambda: actions.append("推图") or True,
+            _prepare_stage_list=lambda: None, _locate_stage_row=lambda stage: self._story_row("1-11"),
+            click_box=MagicMock(), wait_feature=MagicMock(return_value=True), _do_minigame=MagicMock(),
+            box_of_screen_scaled=MagicMock(), _ocr_region=lambda box: [],
+            _wait_outcome=lambda probe, **kw: probe(), _close_stage_detail=lambda: actions.append("关详情"),
+            _ensure_event_menu=lambda: actions.append("菜单"), _flow_challenge=lambda: actions.append("挑战"),
+            _flow_mission=lambda: actions.append("任务"), save_failure_screenshot=lambda tag: actions.append("截图")))
+        for title, pending in (("1-1IEVENT", False), ("1-09 EVENT", True), ("EVENT", True)):
+            self.task._event_pending = False
+            actions.clear()
+            with self.subTest(title=title), \
+                    patch.object(self.task, "ocr", return_value=[Box(1, 2, 3, 4, name=title)]), \
+                    patch.object(self.task, "_sweep_button", return_value=False) as button, \
+                    patch.object(self.task, "_optional_box", return_value=self._sweep_quick_box()), \
+                    patch.object(self.task, "_run_quick_battle") as quick:
+                self.task._run_event_subflows()
+                self.assertEqual(["推图"] + (["截图"] if pending else []) + ["关详情", "菜单", "挑战", "任务"], actions)
+                self.assertEqual(pending, self.task._event_pending)
+                self.assertEqual(not pending, button.called)
+                quick.assert_not_called()
+
+    def test_sweep_delayed_enable_and_no_ticket_ocr(self):
+        clock = [0.0]
+        def poll(condition, **kwargs):
+            for t in (0.0, 0.6, 1.2, 2.0, 2.9):
+                clock[0] = t
+                if value := condition():
+                    return value
+            return None
+
+        with patch("src.tasks.base._screen.time") as timer, patch.object(self.task, "wait_until", side_effect=poll), \
+                patch.object(self.task, "_detail_page_open", return_value=True), \
+                patch.object(self.task, "_list_area_frame", return_value=np.ones((8, 10, 3), np.uint8)), \
+                patch.object(self.task, "ocr", return_value=[Box(1, 1, 2, 2, name="快速战斗")]) as ocr, \
+                patch.object(self.task, "is_feature_enabled", side_effect=[False, False, True, True, True]):
+            timer.monotonic.side_effect = lambda: clock[0]
+            self.assertTrue(self.task._sweep_button(self._sweep_quick_box()))
+        for check in ocr.call_args_list:
+            self.assertIsNotNone(check.kwargs["match"].search("快速战斗"))
+            self.assertIsNone(check.kwargs["match"].search("0/5"))
+
+    @unittest.skipUnless(os.path.exists("ok_templates/event_smol_03.png"), "未检出活动详情截图")
+    def test_stage_detail_id_from_fixed_frame(self):
+        self.set_image("ok_templates/event_smol_03.png")
+        self.assertTrue(self.task._detail_page_open())
+        self.assertEqual("1-11", self.task._detail_stage_id())
+
+    def test_quick_landing_single_frame(self):
+        for target in ("count", "battle", "result", None):
+            with patch.object(self.task, "find_one", return_value=object() if target == "count" else None), \
+                    patch.object(self.task, "_in_battle_page", return_value=target == "battle"), \
+                    patch.object(self.task, "_victory_settle_still_visible", return_value=target == "result"):
+                self.assertEqual(target, self.task._quick_landing())
+
+    def test_unlock_requires_continue_and_ignores_ticket_text(self):
+        for count in ("0/5", "5/5", "???", ""):
+            notice = Box(100, 80, 20, 20, name="点击继续。")
+            words = [Box(1, 2, 3, 4, name=count), Box(1, 2, 3, 4, name="Hard难度开启"), notice]
+            with patch.object(self.task, "ocr", return_value=words):
+                self.assertIs(notice, self.task._unlock_notice())
+
+    def test_mission_disabled_tinted_button_and_cleared(self):
+        button = np.full((80, 200, 3), (20, 65, 90), dtype=np.uint8)
+        button[20:60, 60:140] = 245
+        self.assertTrue(self.task._dim_claim_button(button))
+        button[:] = (0, 210, 240)
+        button[20:60, 60:140] = 0
+        self.assertFalse(self.task._dim_claim_button(button))
+        with patch.object(self.task, "_list_area_frame", return_value=button), \
+                patch.object(self.task, "_optional_box", return_value=None), \
+                patch.object(self.task, "ocr", return_value=[Box(1, 1, 1, 1, name="CLEARED")]), \
+                patch.object(self.task, "_find_claim_all", return_value=self._claim_all_box()), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "_wait_outcome", return_value="inactive"), \
+                patch.object(self.task, "click_box") as click:
+            self.task._claim_mission_rewards()
+        click.assert_not_called()
+
+    def test_mission_delayed_overlay_and_two_claims(self):
+        def settle(condition, **kwargs):
+            kwargs["pre_action"]()
+            return condition()
+
+        with patch.object(self.task, "_mission_feedback", return_value=("active", None)), \
+                patch.object(self.task, "_find_claim_all", return_value=self._claim_all_box()), \
+                patch.object(self.task, "is_feature_enabled", side_effect=[True, True, False]), \
+                patch.object(self.task, "_claim_all_claimable", side_effect=[True, False]), \
+                patch.object(self.task, "_close_claim_overlay", side_effect=[False, True]) as overlay, \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "wait_until", side_effect=settle):
+            self.task._claim_mission_rewards()
+        self.assertEqual(2, click.call_count)
+        self.assertEqual([call(time_out=1), call(time_out=1)], overlay.call_args_list)
+        self.assertFalse(self.task._event_pending)
+
+    def test_mission_unchanged_stops_after_two_clicks_and_keeps_pending(self):
+        frame = np.zeros((48, 64, 3), np.uint8)
+        with patch.object(self.task, "_mission_feedback", return_value=("active", frame)), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "_find_claim_all", return_value=self._claim_all_box()), \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "wait_until", return_value=True):
+            self.task._claim_mission_rewards()
+        self.assertEqual(2, click.call_count)
+        self.assertTrue(self.task._event_pending)
+
+    def test_event_pending_does_not_commit_done(self):
+        event = _fake_event("key1", "活动A", "https://cdn/x.png")
+        def pending(_):
+            self.task._event_pending = True
+            return True
+
+        with patch.object(self.task, "_enter_and_probe", side_effect=pending), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True):
+            self.task._handle_event_card(event, object())
+        self.assertFalse(self.task.is_done(event_done_key(event_identity("key1")), "day"))
 
     def test_locate_stage_row_uses_current_screen_without_scrolling(self):
         # 进关卡页时列表停在当前进度关：当前屏能命中就先用它，不动列表。
@@ -2802,8 +3132,16 @@ class TestEventTask(_DebugOffTestCase):
     def _sweep_quick_box(self):
         return Box(1343, 1223, 34, 30, confidence=1, name='box_stage_detail_quick_battle')
 
+    def _mock_sweep_detail(self):
+        self.enterContext(patch.object(self.task, "_wait_outcome",
+                                       side_effect=lambda probe, **kw: "detail" if self.task._detail_page_open() else "list"))
+        self.enterContext(patch.object(self.task, '_prepare_stage_list', return_value=None))
+        self.enterContext(patch.object(self.task, '_detail_stage_id', return_value='1-11'))
+        self.enterContext(patch.object(self.task, '_sweep_button', side_effect=lambda box: self.task.is_feature_enabled(box)))
+        self.enterContext(patch.object(self.task, '_wait_quick_landing', return_value='count'))
+
     def test_sweep_stage_sweeps_then_stops_when_unavailable(self):
-        # 第一轮实际扫荡（拉满次数），第二轮进详情页发现「快速战斗」灰白即结束。
+        self._mock_sweep_detail()
         from src.tasks.event._const import _SWEEP_START_BOX
         row = self._story_row('1-11')
         quick_box = self._sweep_quick_box()
@@ -2819,28 +3157,28 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, 'wait_click_feature') as close_mock, \
                 patch.object(self.task, 'assert_screen') as assert_mock:
             self.task._sweep_stage('1-11')
-        self.assertEqual(2, locate_mock.call_count)  # 扫荡一轮 + 探测一轮（耗尽确认）。
-        self.assertEqual([call.args[0] for call in locate_mock.call_args_list], ['1-11', '1-11'])
+        self.assertEqual(1, locate_mock.call_count)  # 扫荡一轮 + 探测一轮（耗尽确认）。
+        self.assertEqual([call.args[0] for call in locate_mock.call_args_list], ['1-11'])
         assert_any_call_semantic(click_mock, quick_box)  # 点详情页「快速战斗」。
         assert_any_call_semantic(click_mock, max_btn)  # 次数拉满。
         assert_any_call_semantic(click_mock, _SWEEP_START_BOX)  # 点开始快速战斗。
         assert_any_call_semantic(click_mock, confirm)  # 结算确认。
         self.assertEqual(1, battle_mock.call_count)  # 只扫荡一轮就耗尽。
         self.assertEqual([quick_box, quick_box], [call.args[0] for call in enabled_mock.call_args_list])  # 两轮都判「快速战斗」可用性。
-        # 特征等待顺序：第一轮详情页就位 → 次数弹窗就位；第二轮只等详情页就位（随即判灰白结束）。
-        self.assertEqual(['stage_detail_close', 'custom_quick_battle_page', 'stage_detail_close'],
+        self.assertEqual(['stage_detail_close'],
                          [call.args[0] for call in wait_feature_mock.call_args_list])
         assert_any_call_semantic(close_mock, 'stage_detail_close', raise_if_not_found=True)  # 关详情页动作。
-        self.assertEqual(2, close_mock.call_count)  # 结算落回详情页关一次；第二轮灰白耗尽再关一次。
-        self.assertEqual(3, assert_mock.call_count)  # 两次关页 + 首轮收尾各确认一次回到关卡列表。
+        self.assertEqual(1, close_mock.call_count)  # 结算落回详情页关一次；第二轮灰白耗尽再关一次。
+        self.assertEqual(1, assert_mock.call_count)  # 两次关页 + 首轮收尾各确认一次回到关卡列表。
 
     def test_sweep_stage_missing_row_skips(self):
+        self._mock_sweep_detail()
         with patch.object(self.task, '_locate_stage_row', return_value=None), \
                 patch.object(self.task, 'click_box', side_effect=AssertionError('未定位到关卡不应点击')):
             self.task._sweep_stage('1-07')
 
     def test_sweep_stage_skips_when_detail_page_missing(self):
-        # 已通关但不可重复挑战的行：点开只弹提示、不进详情页 → 软判定跳过，且不做关页动作（仍在列表页）。
+        self._mock_sweep_detail()
         row = self._story_row('1-11')
         with patch.object(self.task, '_locate_stage_row', return_value=row), \
                 patch.object(self.task, 'click_box') as click_mock, \
@@ -2851,7 +3189,7 @@ class TestEventTask(_DebugOffTestCase):
         self.assertEqual('event_stage_1-11', click_mock.call_args.args[0].name)  # 只点了关卡行。
 
     def test_sweep_stage_missing_quick_region_skips(self):
-        # 区域特征解析不出来（coco 缺失）与「按钮灰白」是两种问题：前者要单独告警，不能误报成耗尽。
+        self._mock_sweep_detail()
         row = self._story_row('1-11')
         with patch.object(self.task, '_locate_stage_row', return_value=row), \
                 patch.object(self.task, 'click_box') as click_mock, \
@@ -2865,10 +3203,9 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(close_mock, 'stage_detail_close', raise_if_not_found=True)
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
-    def test_sweep_stage_requires_count_popup_and_closes_detail_after_settlement(self):
-        # 实机口径：点「快速战斗」必弹次数选择窗（缺失抛异常）；扫荡直接跳结算不进战斗界面；
-        # 结算确认后落回关卡详情页，需先关详情页退回列表再进入下一轮。
-        from src.tasks.event._const import _SWEEP_PAGE_FEATURE, _SWEEP_START_BOX
+    def test_sweep_stage_uses_count_popup_and_closes_detail_when_disabled(self):
+        self._mock_sweep_detail()
+        from src.tasks.event._const import _SWEEP_START_BOX
         row = self._story_row('1-11')
         quick_box = self._sweep_quick_box()
         confirm = Box(100, 100, 20, 10, confidence=1, name='confirm')
@@ -2887,14 +3224,14 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, 'wait_click_feature') as close_mock, \
                 patch.object(self.task, 'assert_screen'):
             self.task._sweep_stage('1-11')
-        self.assertEqual(_SWEEP_PAGE_FEATURE, wait_feature_mock.call_args_list[1].args[0])  # 第一轮等次数弹窗。
-        self.assertTrue(wait_feature_mock.call_args_list[1].kwargs['raise_if_not_found'])  # 弹窗必现语义。
+        wait_feature_mock.assert_called_once()
         clicked = [call.args[0] for call in click_mock.call_args_list]
         self.assertIn(_SWEEP_START_BOX, clicked)  # 弹窗里点「开始」（按区域特征名点击）。
         assert_any_call_semantic(click_mock, confirm)  # 点结算确认。
-        self.assertEqual(2, close_mock.call_count)  # 结算后关详情页 + 第二轮灰白再关一次。
+        self.assertEqual(1, close_mock.call_count)  # 结算后关详情页 + 第二轮灰白再关一次。
 
     def test_sweep_stage_ignores_row_status(self):
+        self._mock_sweep_detail()
         # 行状态不作门槛：已通关标记可能漏检（实机 1-11 已通关却读成 available），
         # 能否扫荡一律进详情页由「快速战斗」判态决定。
         row = self._story_row('1-11')
@@ -2911,6 +3248,7 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(assert_mock, 'event_stage_page')
 
     def test_sweep_stage_timeout_raises(self):
+        self._mock_sweep_detail()
         row = self._story_row('1-11')
         with patch.object(self.task, '_locate_stage_row', return_value=row), \
                 patch.object(self.task, 'click_box'), \
@@ -2923,6 +3261,7 @@ class TestEventTask(_DebugOffTestCase):
             self.assertRaises(WaitFailedException, self.task._sweep_stage, '1-11')
 
     def test_sweep_stage_stops_at_round_cap(self):
+        self._mock_sweep_detail()
         # 安全上限：快速战斗持续判可用（次数不耗尽）时不得死循环。
         from src.tasks.event._const import _SWEEP_MAX_ROUNDS
         row = self._story_row('1-11')

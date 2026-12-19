@@ -115,7 +115,7 @@ class EventTask(EventEntryMixin, EventListMixin, EventStoryMixin, EventStageMixi
         # 完成状态由 _process_event_list 逐个活动落盘（身份化键），接管路径只读不写：此处只做键的剪枝与收尾。
         self._prune_identity_keys()  # 清掉不在当前活动清单里的旧身份键（活动轮换后完成状态不再累积）。
         self._exit_to_lobby()  # 统一返回大厅收尾（基类幂等实现）。
-        self.log_info("活动任务完成")  # 记录任务完成。
+        self.log_info("活动任务结束")  # 记录任务完成。
 
     # ---- 完成状态：按活动身份判定 / 清理 ----
 

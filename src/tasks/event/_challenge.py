@@ -65,12 +65,14 @@ class EventChallengeMixin:
                 self.log_info(f"第 {attempt} 次点击挑战关卡未进入详情页"
                               f"（仍在挑战页={self.is_screen('event_challenge_page')}），重试")  # 记录重试原因与落点状态。
         else:  # 尝试次数用尽仍未进入详情页（正常应进详情页）。
+            self._event_pending = True
             self.log_warning(f"点击挑战关卡 {_CHALLENGE_CLICK_ATTEMPTS} 次均未进入详情页，结束挑战")  # 记录异常落点供排查。
             self._ensure_event_menu()  # 兜底回菜单页。
             return  # 结束挑战流程。
         quick_box = self._optional_box(_SWEEP_QUICK_BOX)  # 详情页「快速战斗」区域。
         if quick_box is not None and self.is_feature_enabled(quick_box):  # 快速战斗可用：走快速战斗链。
-            self._run_quick_battle(quick_box, label="挑战")  # 点快速战斗 → 次数拉满 → 开始 → 等结算 → 点确认。
+            if self._run_quick_battle(quick_box, label="挑战") == "failed":
+                self._event_pending = True  # 点快速战斗 → 次数拉满 → 开始 → 等结算 → 点确认。
         else:  # 快速战斗不可用（或区域缺失）：改判普通战斗「战斗」按钮。
             battle_box = self._optional_box(_STAGE_DETAIL_BATTLE_BOX)  # 详情页「战斗」区域。
             if battle_box is not None and self.is_feature_enabled(battle_box):  # 普通战斗可用：进战斗界面等结束。
@@ -79,6 +81,8 @@ class EventChallengeMixin:
                 result, confirm_box = self.wait_battle_finish(time_out=_STORY_BATTLE_TIMEOUT)  # 节流等待战斗结束（只检测不点击）。
                 if result is None:  # 等待战斗结束超时。
                     raise WaitFailedException("等待挑战关卡战斗结束超时")  # 抛异常由 try_step 恢复。
+                if result == "failed":
+                    self._event_pending = True
                 self.log_info(f"挑战战斗结束（{result}）")  # 记录结算结果。
                 self.click_box(confirm_box, after_sleep=_BATTLE_AFTER_SLEEP)  # 点结算返回键（回详情页或挑战页）。
             else:  # 快速战斗与普通战斗都不可用 = 当天已挑战过、没有次数。

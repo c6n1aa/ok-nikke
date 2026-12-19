@@ -1,6 +1,11 @@
-import datetime  # 日期时间模块，处理官方时区与周期刷新。
+import datetime
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Literal  # 日期时间模块，处理官方时区与周期刷新。
 
 from src.game_time import DAY_RESET_HOUR, GAME_TZ  # 官方时间口径：UTC+9 与每日 05:00 刷新（与活动日历同源）。
+
+_daily_issues: ContextVar[dict[str, str] | None] = ContextVar("daily_issues", default=None)
 
 
 class DoneStateMixin:
@@ -14,6 +19,22 @@ class DoneStateMixin:
     _day_reset_hour = DAY_RESET_HOUR  # 日常刷新时刻（官方时区，时）
     _week_reset_weekday = 1    # 周常刷新星期（周一=0，周二=1）
     _execution_states_key = "_execution_states"  # 下划线前缀为内部状态，不进 GUI 选项列表
+
+    @contextmanager
+    def _collect_issues(self):
+        issues = {}
+        token = _daily_issues.set(issues)
+        try:
+            yield issues
+        finally:
+            _daily_issues.reset(token)
+
+    def _report_result(self, label: str, result: Literal["已完成", "无需执行", "已跳过", "暂未支持", "待核实", "执行失败"]):
+        issues = _daily_issues.get()
+        if issues is not None and result in ("执行失败", "待核实"):
+            issues[label] = result
+        self.info_set(label, result)
+        self.log_info(f"{label} · {result}")
 
     def _now_game(self) -> datetime.datetime:
         """当前官方时区（UTC+9）时间。"""

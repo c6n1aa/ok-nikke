@@ -1,3 +1,4 @@
+import time
 from typing import Any  # 帧级缓存按 key 约定存放异构值（特征命中 / 区域 OCR 结果），取用侧各自解释。
 
 from ok.feature.Box import (  # 检测框对象与按名过滤工具（find_boxes_by_name 用于复刻 ocr(match=...) 的过滤语义）。
@@ -16,6 +17,30 @@ class ScreenMixin:
     判定结果按帧缓存——同一帧内重复的模板匹配/区域 OCR 只真正执行一次；新帧覆盖旧帧
     （`next_frame` 清缓存），无陈旧风险。
     """
+
+    def _wait_outcome(self, probe, *, time_out, interval=0.25, stable=0.0, immediate=(), pre_action=None):
+        """同一结果连续稳定后返回，None 表示尚未确定。短暂提示可指定为即时结果。"""
+        start = time.monotonic()
+        previous = last = None
+        since = start
+        polls = 0
+
+        def check():
+            nonlocal previous, since, last, polls
+            polls += 1
+            value = probe()
+            now = time.monotonic()
+            if value is None or value != previous or (last is not None and now - last > max(2, interval * 4)):
+                since = now
+            previous, last = value, now
+            if value is not None and (value in immediate or now - since >= stable):
+                return value
+            return None
+
+        result = self.wait_until(check, time_out=time_out, settle_time=0, pre_action=pre_action,
+                                 post_action=lambda: self.sleep(interval), raise_if_not_found=False)
+        self.log_debug(f"{getattr(probe, '__name__', '状态')} 等待 {time.monotonic() - start:.2f}s，检测 {polls} 次，结果 {result}")
+        return result
 
     def next_frame(self):
         """覆写框架取帧：拿到新帧后清空帧级判定缓存。

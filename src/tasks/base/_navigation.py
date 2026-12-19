@@ -280,10 +280,12 @@ class NavigationMixin:
         Returns:
             True 成功；False 失败且 raise_on_fail=False。
         """
-        tag = name or getattr(step_fn, "__name__", "step")  # 步骤标识，用于日志与截图。
+        tag = name or getattr(step_fn, "__name__", "step")
+        started = time.monotonic()
         for attempt in range(1, retries + 2):  # 首次执行加上重试次数。
             try:
-                step_fn()  # 执行步骤。
+                step_fn()
+                self.log_debug(f"{tag} 耗时 {time.monotonic() - started:.2f}s，尝试 {attempt} 次")
                 return True  # 成功直接返回。
             except WaitFailedException as e:  # 仅捕获等待失败类异常。
                 self.save_failure_screenshot(tag)  # 保存失败现场截图。
@@ -297,7 +299,8 @@ class NavigationMixin:
                         self.log_warning(f"步骤 {tag} 恢复回大厅失败，放弃重试。")  # 记录放弃原因。
                         break  # 恢复失败则不再重试。
                 self.sleep(1)  # 刷新一帧后进入下次尝试。
-        if raise_on_fail:  # 配置为重试耗尽后抛异常。
+        self._report_result(tag, "执行失败")
+        if raise_on_fail:
             raise WaitFailedException(f"步骤 {tag} 多次失败后放弃")  # 抛出失败异常。
         self.log_warning(f"步骤 {tag} 失败，已跳过。")  # 记录跳过步骤。
         return False  # 返回失败状态。

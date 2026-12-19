@@ -16,7 +16,7 @@ from ok.test.TaskTestCase import TaskTestCase
 
 from src import event_calendar
 from src.config import config
-from src.tasks.ArkTask import ArkTask
+from src.tasks.ArkTask import ArkTask, _RookieOpponent, _RookieRun
 from src.tasks.base._navigation import NavigationMixin
 from tests.support.asserts import assert_any_call_semantic, assert_called_once_semantic
 
@@ -70,6 +70,17 @@ class TestArkTask(_DebugOffTestCase):
         self.exit_patcher = exit_patcher  # 本体分支测试通过 stop() 还原真实方法调用。
         self.exit_mock = exit_patcher.start()
         self.addCleanup(exit_patcher.stop)
+
+    @unittest.skipUnless(os.path.exists("ok_templates/xinren_jjc_02.png"), "未检出竞技场实机截图")
+    def test_rookie_cp_matches_list_and_modal_on_real_frames(self):
+        self.set_image("ok_templates/xinren_jjc_01.png")
+        self.task.config["对手选择策略"] = True
+        with patch.object(self.task, "sleep"), patch.object(self.task, "click_box") as click:
+            self.assertEqual(_RookieOpponent(3, 2278329, 1451722), self.task._rookie_arena_pick_opponent(set()))
+            self.assertEqual(3, len(self.task._rookie_roster()))
+            self.set_image("ok_templates/xinren_jjc_02.png")
+            self.assertEqual((2278329, 1451722), self.task._rookie_modal_cp())
+        click.assert_not_called()
 
     def test_config_defaults(self):
         self.assertTrue(self.task.default_config["企业塔"])  # 企业塔子流程默认开启。
@@ -1129,35 +1140,49 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
         self.task.config["对手选择策略"] = False  # 固定选择最下面的对手。
         encounter = self._common_encounter()
         stack, wait_mock, enabled_mock, click_feature_mock, click_box_mock, toggle, settle = \
-            self._flow_patches([encounter, encounter], [True, False, False], "success")
+            self._flow_patches([encounter, encounter], [True, True, False, False], "success")
         with stack:
-            self.task._do_rookie_arena_flow()
+            self.task._do_rookie_arena_flow(_RookieRun())
         self.assertEqual(0, wait_mock.call_args_list[0].kwargs["settle_time"])  # 入口赛跑首帧短路。
         self.assertEqual([1, 1], [c.kwargs["settle_time"] for c in wait_mock.call_args_list[1:]])  # 每轮免费挑战判断走动画容忍。
         clicked = [c.args[0] for c in click_feature_mock.call_args_list]
         self.assertEqual(["rookie_arena", "common_back", "common_back"], clicked)  # 入口→模板特征点击仅剩两次返回。
         self.assertEqual(["box_rookie_arena_o3_free_encounter", toggle, "box_rookie_arena_quick_battle", settle],
                          [c.args[0] for c in click_box_mock.call_args_list])  # 点3号对手→激活开关→进入战斗→点结算确认。
-        self.assertEqual(3, enabled_mock.call_count)  # 免费可用→开关判态→第二轮免费已用尽。
+        self.assertEqual(4, enabled_mock.call_count)  # 首行免费、目标行免费、快速战斗开关、第二轮免费。
 
     def test_flow_toggle_enabled_skips_activation(self):
         """快速战斗开关已是激活态时不重复点击。"""
         self.task.config["对手选择策略"] = False
         encounter = self._common_encounter()
         stack, _, _, _, click_box_mock, _, settle = \
-            self._flow_patches([encounter, encounter], [True, True, False], "success")
+            self._flow_patches([encounter, encounter], [True, True, True, False], "success")
         with stack:
-            self.task._do_rookie_arena_flow()
+            self.task._do_rookie_arena_flow(_RookieRun())
         self.assertEqual(["box_rookie_arena_o3_free_encounter", "box_rookie_arena_quick_battle", settle],
                          [c.args[0] for c in click_box_mock.call_args_list])  # 开关已激活则点对手后直接进入战斗。
+
+    def test_target_free_badge_missing_or_disabled_never_enters_battle(self):
+        self._mock_rookie_navigation()
+        with patch.object(self.task, "_rookie_free_available", side_effect=[True]), \
+                patch.object(self.task, "_rookie_arena_pick_opponent", return_value=_RookieOpponent(2, 100000, 70500)), \
+                patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
+                patch.object(self.task, "is_feature_enabled", return_value=False), \
+                patch.object(self.task, "_rookie_arena_fight") as fight:
+            self.task._do_rookie_arena()
+        fight.assert_not_called()
+        self.assertFalse(self.task.is_done("rookie_arena", "day"))
+        with patch.object(self.task, "get_box_by_name", side_effect=ValueError("missing")):
+            with self.assertRaises(WaitFailedException):
+                self.task._rookie_free_available()
 
     def test_flow_no_free_encounter_backs_out(self):
         """免费次数已用尽：不挑战，直接逐级返回方舟。"""
         stack, race_mock, enabled_mock, click_feature_mock, click_box_mock, _, _ = \
-            self._flow_patches([None], [False], "success")  # 免费挑战区域缺失（None）直接进入用尽分支。
+            self._flow_patches([self._common_encounter()], [False], "success")
         with stack:
-            self.task._do_rookie_arena_flow()
-        self.assertEqual(0, enabled_mock.call_count)  # 区域缺失时不再判态，直接视为用尽。
+            self.task._do_rookie_arena_flow(_RookieRun())
+        self.assertEqual(1, enabled_mock.call_count)
         clicked = [c.args[0] for c in click_feature_mock.call_args_list]
         self.assertEqual(["rookie_arena", "common_back", "common_back"], clicked)  # 入口 + 两次返回点击。
         click_box_mock.assert_not_called()  # 未发生任何战斗点击。
@@ -1169,7 +1194,7 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
                 patch.object(self.task, "wait_click_feature") as click_feature_mock, \
                 patch.object(self.task, "get_box_by_name", side_effect=AssertionError("休赛期不应读取对手区域")), \
                 patch.object(self.task, "assert_screen", return_value=True) as assert_mock:
-            self.task._do_rookie_arena_flow()  # 不应抛异常，正常收尾。
+            self.task._do_rookie_arena_flow(_RookieRun())  # 不应抛异常，正常收尾。
         race_mock.assert_called_once()  # 赛跑命中了休赛期横幅。
         clicked = [c.args[0] for c in click_feature_mock.call_args_list]
         self.assertEqual(["rookie_arena", "common_back"], clicked)  # 仅点入口与返回，不进入挑战。
@@ -1182,16 +1207,16 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
                 patch.object(self.task, "wait_click_feature"), \
                 patch.object(self.task, "assert_screen"):
             with self.assertRaises(WaitFailedException):
-                self.task._do_rookie_arena_flow()  # 真实导航异常走恢复协议。
+                self.task._do_rookie_arena_flow(_RookieRun())  # 真实导航异常走恢复协议。
 
     def test_flow_battle_timeout_raises_for_retry(self):
         """战斗等待超时抛 WaitFailedException，交由 try_step 恢复重试。"""
         encounter = self._common_encounter()
         self.task.config["对手选择策略"] = False
-        stack, _, _, _, _, _, _ = self._flow_patches([encounter], [True, True], None)
+        stack, _, _, _, _, _, _ = self._flow_patches([encounter], [True, True, True], None)
         with stack:
             with self.assertRaises(WaitFailedException):
-                self.task._do_rookie_arena_flow()
+                self.task._do_rookie_arena_flow(_RookieRun())
 
     def _cp_boxes(self, name):
         """get_box_by_name side_effect：按特征名返回带名字的占位框。"""
@@ -1206,47 +1231,143 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
         tail = name.split("_")[-2] if name.endswith("_cp") else ""  # box_rookie_arena_o1_cp -> "o1"。
         return [Box(0, 0, 10, 10, confidence=1, name=str(self._opponent_values.get(tail, 90000)))]
 
+    def _poll(self, rounds=2):
+        clock = self.enterContext(patch("src.tasks.base._screen.time"))
+        now = [0.0]
+        clock.monotonic.side_effect = lambda: now[0]
+
+        def wait(condition, **kwargs):
+            for _ in range(rounds):
+                now[0] += 0.5
+                if value := condition():
+                    return value
+            return None
+
+        self.enterContext(patch.object(self.task, "wait_until", side_effect=wait))
+
     def test_pick_opponent_strategy_off(self):
-        """策略关闭：不做 OCR，直接固定选最下面对手。"""
         self.task.config["对手选择策略"] = False
         with patch.object(self.task, "ocr", side_effect=AssertionError("策略关闭时不应 OCR")):
-            self.assertEqual("box_rookie_arena_o3_free_encounter", self.task._rookie_arena_pick_opponent())
+            self.assertEqual(_RookieOpponent(3), self.task._rookie_arena_pick_opponent(set()))
 
-    def test_pick_opponent_picks_first_beatable(self):
-        """策略开启：自上而下选第一个满足 己方*0.846>对手 的对手（84600>90000 不成立，84600>80000 命中o2）。"""
-        self._opponent_values = {"o1": 90000, "o2": 80000, "o3": 200000}
+    def test_pick_opponent_picks_first_stable_beatable(self):
+        self._poll()
+        self._opponent_values = {"o1": 90000, "o2": 80000, "o3": 20000}
         with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
-                patch.object(self.task, "ocr", side_effect=self._ocr_texts) as ocr_mock:
-            self.assertEqual("box_rookie_arena_o2_free_encounter", self.task._rookie_arena_pick_opponent())
-        self.assertEqual(3, ocr_mock.call_count)  # 己方 + o1 + o2（命中即停，不读 o3）。
+                patch.object(self.task, "ocr", side_effect=self._ocr_texts) as ocr:
+            self.assertEqual(_RookieOpponent(2, 100000, 80000), self.task._rookie_arena_pick_opponent(set()))
+        self.assertEqual(6, ocr.call_count)
 
     def test_pick_opponent_threshold_strictly_greater(self):
-        """阈值严格大于：84600 == 84600 不算压制，继续向下找。"""
+        self._poll()
         self._opponent_values = {"o1": 84600, "o2": 84599, "o3": 999999}
         with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
                 patch.object(self.task, "ocr", side_effect=self._ocr_texts):
-            self.assertEqual("box_rookie_arena_o2_free_encounter", self.task._rookie_arena_pick_opponent())
+            self.assertEqual(_RookieOpponent(2, 100000, 84599), self.task._rookie_arena_pick_opponent(set()))
 
-    def test_pick_opponent_refresh_until_limit_returns_none(self):
-        """始终无压制对手：刷新10次后返回 None 结束子流程。"""
-        self._opponent_values = {"o1": 90000, "o2": 90000, "o3": 90000}  # 全部强于 84600。
+    def test_short_read_on_first_frame_does_not_select_stronger_opponent(self):
+        self._poll(3)
+        with patch.object(self.task, "_rookie_arena_read_cp",
+                          side_effect=[100000, 17800, 100000, 178000, 61000, 100000, 178000, 61000]):
+            self.assertEqual(_RookieOpponent(2, 100000, 61000), self.task._rookie_arena_pick_opponent(set()))
+
+    def test_defeated_power_is_skipped_even_when_slot_changes(self):
+        self._poll()
+        with patch.object(self.task, "_rookie_arena_read_cp", side_effect=[100000, 70000, 50000] * 2):
+            self.assertEqual(_RookieOpponent(2, 100000, 50000), self.task._rookie_arena_pick_opponent({70000}))
+
+    def test_cp_rejects_ambiguous_or_low_confidence_values(self):
+        def text(value, confidence=1):
+            return Box(0, 0, 10, 10, confidence=confidence, name=value)
+
+        for boxes in ([], [text("0")], [text("20O01")], [text("20"), text("512")], [text("267435", 0.6)]):
+            with self.subTest(boxes=boxes), patch.object(self.task, "ocr", return_value=boxes):
+                self.assertIsNone(self.task._rookie_cp_value(self._cp_boxes("cp"), 2.5))
+
+    def test_pick_opponent_player_cp_unreadable_does_not_fallback(self):
+        self._poll()
+        with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
+                patch.object(self.task, "ocr", return_value=[]):
+            self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
+        with patch.object(self.task, "get_box_by_name", side_effect=ValueError("missing")):
+            self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
+
+    def _mock_rookie_navigation(self):
+        self.enterContext(patch.object(self.task, "_nav_to_arena"))
+        self.enterContext(patch.object(self.task, "_click_entry_race_closed", return_value="entered"))
+        self.enterContext(patch.object(self.task, "_back_through_screens"))
+
+    def test_refresh_until_limit_leaves_task_pending(self):
+        self._mock_rookie_navigation()
+        self._poll()
+        self._opponent_values = {"o1": 90000, "o2": 90000, "o3": 90000}
         with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
                 patch.object(self.task, "ocr", side_effect=self._ocr_texts), \
-                patch.object(self.task, "wait_click_feature") as refresh_mock:
-            self.assertIsNone(self.task._rookie_arena_pick_opponent())
-        self.assertEqual(10, refresh_mock.call_count)  # 刷新恰好 10 次。
-        self.assertEqual("rookie_arena_refresh", refresh_mock.call_args_list[0].args[0])
+                patch.object(self.task, "_rookie_free_available", side_effect=[True] * 12), \
+                patch.object(self.task, "_rookie_arena_fight") as fight, \
+                patch.object(self.task, "_rookie_refresh_opponents", return_value=True) as refresh:
+            self.task._do_rookie_arena()
+        self.assertEqual(10, refresh.call_count)
+        fight.assert_not_called()
+        self.assertFalse(self.task.is_done("rookie_arena", "day"))
 
-    def test_pick_opponent_player_cp_unreadable_fallback(self):
-        """己方战力读取失败：保守回退固定挑战最下面对手。"""
-        with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
-                patch.object(self.task, "ocr", return_value=[Box(0, 0, 10, 10, confidence=1, name="")]):
-            self.assertEqual("box_rookie_arena_o3_free_encounter", self.task._rookie_arena_pick_opponent())
+    def test_modal_mismatch_or_missing_aborts_before_start(self):
+        for pair in ((100000, 160000), (99000, 60000), None):
+            run = _RookieRun()
+            with self.subTest(pair=pair), patch.object(self.task, "_wait_outcome", return_value=pair), \
+                    patch.object(self.task, "click_box") as click, patch.object(self.task, "find_one"), \
+                    patch.object(self.task, "wait_feature"), patch.object(self.task, "wait_until"), \
+                    patch.object(self.task, "box_of_screen_scaled", return_value="close"), \
+                    patch.object(self.task, "wait_battle_finish") as battle:
+                self.task._rookie_arena_fight(_RookieOpponent(2, 100000, 60000), run)
+            self.assertEqual(["box_rookie_arena_o2_free_encounter", "close"], [c.args[0] for c in click.call_args_list])
+            battle.assert_not_called()
+            self.assertTrue(run.refresh_reason)
 
-    def test_pick_opponent_region_missing_fallback(self):
-        """战力标注区域缺失（coco 特征异常）时同样回退固定最下面对手。"""
-        with patch.object(self.task, "get_box_by_name", side_effect=ValueError("missing")):
-            self.assertEqual("box_rookie_arena_o3_free_encounter", self.task._rookie_arena_pick_opponent())
+    def test_failed_fight_refreshes_before_next_choice(self):
+        self._mock_rookie_navigation()
+        run = _RookieRun()
+        actions = []
+        def pick(blocked):
+            actions.append(("pick", set(blocked)))
+            return _RookieOpponent(1, 100000, 60000) if not blocked else _RookieOpponent(2, 100000, 55000)
+
+        with patch.object(self.task, "_rookie_free_available", side_effect=[True, True, False]), \
+                patch.object(self.task, "_rookie_arena_pick_opponent", side_effect=pick), \
+                patch.object(self.task, "_rookie_refresh_opponents", side_effect=lambda: actions.append("refresh") or True), \
+                patch.object(self.task, "_wait_outcome", side_effect=[(100000, 60000), (100000, 55000)]), \
+                patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "wait_feature"), patch.object(self.task, "click_box"), \
+                patch.object(self.task, "assert_screen"), \
+                patch.object(self.task, "wait_battle_finish", side_effect=[("failed", "back"), ("success", "ok")]):
+            self.task._do_rookie_arena_flow(run)
+        self.assertEqual([("pick", set()), "refresh", ("pick", {60000})], actions)
+        self.assertFalse(run.pending)
+
+    def test_failed_fight_no_free_or_refresh_stalled(self):
+        self.task.config["对手选择策略"] = False
+        for free in (False, True):
+            run = _RookieRun()
+            encounter = self._common_encounter()
+            stack, _, _, _, clicks, _, _ = self._flow_patches([encounter] * 2, [True, True, True, free], "failed")
+            with self.subTest(free=free), stack, \
+                    patch.object(self.task, "_rookie_refresh_opponents", return_value=False) as refresh:
+                self.task._do_rookie_arena_flow(run)
+            self.assertEqual(int(free), refresh.call_count)
+            self.assertEqual(free, run.pending)
+            self.assertEqual(1, sum(c.args[0] == "box_rookie_arena_quick_battle" for c in clicks.call_args_list))
+
+    def test_refresh_requires_changed_stable_rows(self):
+        a = [np.full((8, 8, 3), 100, np.uint8) for _ in range(3)]
+        b = [a[0], a[1], np.full_like(a[2], 200)]
+        self._poll(5)
+        for frames, expected in [([a] * 6, False), ([a, a, None, b, b, b], True)]:
+            with patch.object(self.task, "_rookie_roster", side_effect=frames), \
+                    patch.object(self.task, "is_screen", return_value=True), \
+                    patch.object(self.task, "wait_click_feature") as refresh:
+                self.assertEqual(expected, self.task._rookie_refresh_opponents())
+            refresh.assert_called_once_with("rookie_arena_refresh", raise_if_not_found=True, after_sleep=0.5)
 
 
 class TestArkTaskSpecialArena(_DebugOffTestCase):

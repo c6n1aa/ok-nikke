@@ -185,7 +185,20 @@ class TestOutpostTaskMeta(_DebugOffTestCase):
             self.assertEqual([("提问", "好", "坏")], self.task._query_advise_rows("e.h。"))
         warn_mock.assert_not_called()
 
+    def test_advise_count_recheck_and_history(self):
+        for raw, second, previous, spent, expected in [
+                ("咨询", "9/10", None, False, 9), ("0/10", "910", 10, True, 9),
+                ("910", "910", None, True, None), ("9/10", "9/10", 6, True, None),
+                ("0/10", "0/10", 1, False, None), ("11/10", "12/10", None, False, None)]:
+            with self.subTest(raw=raw, second=second), \
+                    patch.object(self.task, "_optional_box", return_value=_named_box("count")), \
+                    patch.object(self.task, "next_frame") as refresh, \
+                    patch.object(self.task, "ocr", side_effect=[[_text_box(raw)], [_text_box(second)]]):
+                self.assertEqual(expected, self.task._read_advise_count(previous, spent))
+                refresh.assert_called_once_with()
+
     def test_read_advise_count(self):
+        self.enterContext(patch.object(self.task, "next_frame"))
         for raw, expected in [("0/10", 0), ("O/10", 0), ("0/O", 0),  # 分子 0 含 OCR 误识为 O/o。
                               ("0/0", 0),  # 回归：用尽时实机把 "0/10" 读成 "0/0"，曾因模式要求 /10 而漏判。
                               ("10/10", 10),  # 不能因子串包含 0 被误判为用尽。
@@ -515,7 +528,7 @@ class TestOutpostTaskAdvise(_DebugOffTestCase):
                              side_effect=lambda box: box.name == "box_advise_count_feature"), \
                 patch.object(self.task, "click_box") as click_box_mock, \
                 patch.object(self.task, "find_one", return_value=None), \
-                patch.object(self.task, "_read_advise_name", side_effect=["A", "B", "B"]), \
+                patch.object(self.task, "_read_advise_name", side_effect=["A", "B"]), \
                 patch.object(self.task, "_advise_quick") as quick_mock, \
                 patch.object(self.task, "_advise_once") as advise_once_mock, \
                 patch.object(self.task, "_read_advise_count", side_effect=[4, 0]), \
@@ -581,7 +594,7 @@ class TestOutpostTaskAdvise(_DebugOffTestCase):
                 patch.object(self.task, "is_feature_enabled", return_value=True), \
                 patch.object(self.task, "click_box") as click_box_mock, \
                 patch.object(self.task, "find_one", side_effect=[bond_box, None]), \
-                patch.object(self.task, "_read_advise_name", side_effect=["A", "B", "B"]), \
+                patch.object(self.task, "_read_advise_name", side_effect=["A", "B"]), \
                 patch.object(self.task, "_advise_once") as advise_once_mock, \
                 patch.object(self.task, "_read_advise_count", side_effect=[4, 0]), \
                 patch.object(self.task, "_exit_advise_to_lobby") as exit_mock, \
@@ -672,7 +685,7 @@ class TestOutpostTaskAdvise(_DebugOffTestCase):
         next_clicks = [c for c in click_box_mock.call_args_list if c.args[0].name == "advise_next"]
         self.assertEqual(31, len(next_clicks))  # 切换 31 次后触发上限强行结束。
         exit_mock.assert_called_once()
-        self.assertTrue(self.task.is_done("advise", "day"))  # 强行结束视为流程完成。
+        self.assertFalse(self.task.is_done("advise", "day"))
 
     def test_switch_cap_constant(self):
         self.assertEqual(30, _ADVISE_MAX_SWITCH)  # 切换上限与简报一致。

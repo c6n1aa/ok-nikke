@@ -4,8 +4,12 @@
 大活动要先经 STORY I/II 剧情子页面才到关卡页，未开放的章节按亮度判据回落下一个入口。
 """
 
+import re
+import unicodedata
+
 from ok.task.exceptions import WaitFailedException  # 入口缺失等流程断言抛出的等待失败异常。
 
+from src import event_stage
 from src.tasks.event._const import (
     _BATTLE_AFTER_SLEEP,
     _SD_ARRIVE_TIMEOUT,
@@ -24,11 +28,14 @@ from src.tasks.event._const import (
     _SWEEP_STAGE_DEFAULT,
 )
 
+# 标题中的 EVENT 可能与编号粘连，不能在形似数字的字母前截断编号。
+_DETAIL_ID = re.compile(r"(?<!\d)1\s*[-–—]\s*([0-9Il|Oo]{1,2})(?=(?i:EVENT)\b|[^a-zA-Z0-9|]|$)")
+
 
 class EventStoryMixin:
     """活动剧情推图链与扫荡链。
 
-    推图自下而上找第一个能推的关卡点开，结算「下一关」可用则续战，直到门票耗尽；
+    推图自下而上找第一个能推的关卡，结算「下一关」可用则续战。
     大活动清完一个地区会换地区（关卡流程结束、回到活动地区页），此时重新识别菜单页的剧情入口再推一轮。
     扫荡对配置的可重复关卡反复走快速战斗，直到详情页「快速战斗」灰白。
     """
@@ -46,10 +53,11 @@ class EventStoryMixin:
                 if round_index > 1:  # 第 2 轮起：上一轮以换地区收尾，当前在活动地区页，需重新识别菜单页的剧情入口。
                     self.log_info(f"第 {round_index} 轮推图：重新识别菜单页并进入关卡页")  # 记录轮次与重新进入的原因。
                     self._enter_stage_page()  # 活动地区页 → 关卡页（入口与 STORY 章节重新定位，新地区可能解锁了下一章）。
-                if self._push_stages():  # 本轮推图收工（无可推关卡/门票耗尽/战斗失败）。
+                if self._push_stages():  # 本轮推图收工（无可推关卡/下一关不可用/战斗失败）。
                     break  # 结束推图。
                 # False = 出现换地区提示并已点掉：当前在活动地区页，进入下一轮（重新进关卡页）。
             else:  # 轮次用尽仍在换地区 = 异常状态。
+                self._event_pending = True
                 self.log_warning(f"推图达到轮次上限 {_STORY_MAX_PUSH_ROUNDS} 轮，停止推图")  # 记录异常，交由后续界面断言兜底。
                 return  # 当前是活动地区页（不是关卡页）：直接结束子流程，免得在错误页面上做扫荡/导航。
         if self.config.get("扫荡"):  # 扫荡开关：对配置的可重复关卡快速战斗。
@@ -57,6 +65,7 @@ class EventStoryMixin:
         try:  # 点返回回活动菜单页，供后续子流程接续（大活动剧情子页面多退一级）。
             self._ensure_event_menu()
         except WaitFailedException:  # 往期活动/档案馆页面退不回活动菜单页：剧情已经推进完，不该把整条剧情判失败。
+            self._event_pending = True
             self.log_warning("剧情收尾未能退回活动菜单页（可能是往期活动/档案馆页面），按当前页面继续")  # 记录降级原因。
 
     def _enter_stage_page(self):  # 活动菜单页 → 关卡页：小活动直接用「加成」入口进，大活动先经 STORY I/II 剧情子页面。
@@ -70,15 +79,16 @@ class EventStoryMixin:
                 raise WaitFailedException("剧情子页面内未找到剧情入口")  # 抛异常由 try_step 恢复。
         self.transition("event_stage_page", box=entry, wait_confirm=10, after_sleep=1)  # 点击剧情入口并确认进入关卡页。
 
-    def _push_stages(self):  # 连续推图链：自下而上找第一个能推的关卡并点开 → 逐场战斗（结算「下一关」可用则续战，跳到门票耗尽）→ 回关卡页。
-        """返回本轮推图是否收工：True = 正常结束（无可推关卡/门票耗尽/战斗失败）；False = 出现换地区提示并已点掉。
+    def _push_stages(self):  # 连续推图链：自下而上找第一个能推的关卡并点开 → 逐场战斗（结算「下一关」可用则续战）→ 回关卡页。
+        """返回本轮推图是否收工：True = 正常结束（无可推关卡/下一关不可用/战斗失败）；False = 出现换地区提示并已点掉。
 
         False 时当前界面是「活动地区」页（关卡页已消失），调用方需重新识别菜单页的剧情入口、
         重新进关卡页再推一轮（见 _flow_story 的轮次循环）。
         """
-        if not self._open_pushable_stage():  # 自下而上找可推关卡并点开（没有就说明本地区推完了）。
+        self._prepare_stage_list()
+        if not self._open_pushable_stage():  # 自下而上寻找可推关卡。
             return True  # 结束推图（仍在关卡列表页，无需收尾动作）。
-        for _ in range(_STORY_MAX_BATTLES):  # 连续战斗安全上限（正常由门票耗尽自然结束）。
+        for _ in range(_STORY_MAX_BATTLES):  # 连续战斗安全上限。
             self._skip_story_if_present()  # 进关卡/进下一关可能先播剧情：识别并点跳过。
             if self._field_changed_stop():  # 跳过剧情后可能已换地区：本轮到此为止，交调用方重推一轮。
                 return False  # 已回到活动地区页：交调用方重新进关卡页再推一轮。
@@ -87,27 +97,25 @@ class EventStoryMixin:
                 if self._field_changed_stop():  # 兜底：换地区比预想晚（战斗根本没开起来）时，别白等满超时再判失败。
                     return False  # 已回到活动地区页：交调用方重新进关卡页再推一轮。
                 raise WaitFailedException("等待活动关卡战斗结束超时")  # 抛异常由 try_step 恢复。
-            if result == "failed":  # 战斗失败（门票已消耗，不再续战）。
-                self.log_warning("活动关卡战斗失败")  # 记录失败供排查。
-                self.click_box(confirm_box, after_sleep=_BATTLE_AFTER_SLEEP)  # 点击失败返回按钮。
-                self._skip_story_if_present()  # 返回时也可能先播剧情。
-                if self._field_changed_stop():  # 失败返回后同样可能换地区。
-                    return False  # 已回到活动地区页。
-                break  # 结束推图。
-            next_box = self._optional_box("box_battle_finish_next_stage")  # 结算界面右下角「下一关」区域（缺失按不可用）。
-            if next_box is not None and self.is_feature_enabled(next_box):  # 彩色高亮 = 还有门票可续战。
-                self.log_info("结算界面「下一关」可用，继续推进")  # 记录续战。
-                self.click_box(next_box, after_sleep=_BATTLE_AFTER_SLEEP)  # 点击下一关，回到循环头部等待下一场。
-                # 实机：点「下一关」后也可能直接切地区（不经过剧情/战斗）——这里紧跟一次判定，别等满 240s 超时。
-                if self._field_changed_stop():
-                    return False  # 已回到活动地区页：交调用方重新进关卡页再推一轮。
-                continue  # 续战。
-            self.click_box(confirm_box, after_sleep=_BATTLE_AFTER_SLEEP)  # 「下一关」不可用 = 门票耗尽，点击结算返回按钮。
-            self._skip_story_if_present()  # 返回时也可能先播剧情。
-            if self._field_changed_stop():  # 结算返回后同样可能换地区。
-                return False  # 已回到活动地区页。
-            break  # 推图结束。
+            if result == "failed":
+                self._event_pending = True
+                self.log_warning("活动关卡战斗失败")
+            else:
+                next_box = self._optional_box("box_battle_finish_next_stage")
+                if next_box is not None and self.is_feature_enabled(next_box):
+                    self.log_info("结算界面「下一关」可用，继续推进")
+                    self.click_box(next_box, after_sleep=_BATTLE_AFTER_SLEEP)
+                    if self._field_changed_stop():
+                        return False
+                    continue
+            self.click_box(confirm_box, after_sleep=_BATTLE_AFTER_SLEEP)
+            landing = self._after_story_result()
+            if landing == "area":
+                return False
+            if landing != "battle":
+                break
         else:  # 循环用尽仍未自然结束 = 异常状态。
+            self._event_pending = True
             self.log_warning(f"连续战斗达到上限 {_STORY_MAX_BATTLES} 场，停止推图")  # 提示异常，交界面断言兜底。
         self.assert_screen("event_stage_page", time_out=15)  # 确认已回到活动关卡界面（剧情跳过后的落点）。
         return True  # 本轮推图收工。
@@ -156,18 +164,30 @@ class EventStoryMixin:
         """
         box = self._stage_list_box()  # 列表区。
         rows = self._stage_rows(box) if box is not None else []  # 当前屏候选行（行框即当前屏坐标）。
-        if self._open_first_pushable(rows):  # 自下而上找（最下面的候选行最接近当前进度关）。
+        opened = self._open_first_pushable(rows)
+        if opened is None:
+            self._prepare_stage_list()
+            rows = self._stage_rows()
+            opened = self._open_first_pushable(rows)
+            if opened is None:
+                raise WaitFailedException("难度栏仍在变化，无法确认关卡位置")
+        if opened:  # 自下而上找（最下面的候选行最接近当前进度关）。
             return True  # 已进入关卡流程。
         if not rows:  # 一行都没解析出：多半是 OCR 漏检/页面没就绪，而不是真的没得推。
+            self._event_pending = True
             self.log_warning("当前屏未解析出任何关卡行（OCR 漏检或页面未就绪），推图结束")  # 与「有行但都不可推」分开记，便于实机排查。
             return False  # 本地区按推完收工（列表停在当前进度关，不滑动查找）。
         self.log_info("当前屏没有可推的关卡（已全通或未开放），推图结束")  # 记录结束原因。
         return False  # 本地区推完（列表停在当前进度关，不滑动查找）。
 
     def _open_first_pushable(self, rows):  # 自下而上逐个点开候选行，命中可推关卡返回 True；都不可推返回 False。
+        layout = self._stage_layout()
         for row in reversed(rows):  # 最下面的候选行最接近当前进度关（列表顺序 = 解锁顺序）。
             if row.stage_id is None:  # 没有编号的行点不中（编号漏检时序列共识会补号，补不出来就不试）。
                 continue
+            if layout is not None and self._region_changed(layout, self._stage_layout()):
+                self.log_debug("难度栏已变化，放弃旧关卡坐标")
+                return None
             opened = self._open_row_for_push(row)  # 点开并判态。
             if opened:  # 已在关卡流程里（或「战斗」已点）。
                 return True  # 命中可推关卡。
@@ -185,48 +205,116 @@ class EventStoryMixin:
             self.log_info(f"{row.stage_id} 点开后直接进入关卡流程（剧情/战斗），按当前进度关推进")  # 记录选中原因。
             return True  # 已在流程里，交给战斗链。
         if landing is None:  # 落点没认出来（过场卡住/未知页面）：判不了可推性。
+            self._event_pending = True
             self.log_warning(f"{row.stage_id} 点开后未识别到关卡流程落点（详情页/剧情/战斗/列表），停止找关卡")  # 记录跳过原因。
             return None  # 交调用方停止找关卡（每行都会卡在同一处）。
         battle_box = self._optional_box(_STAGE_DETAIL_BATTLE_BOX)  # 详情页「战斗」区域（缺失按不可点）。
         if battle_box is None:  # 区域特征解析不出来（coco 缺失/加载失败）。
+            self._event_pending = True
             self.log_warning(f"缺少区域特征 {_STAGE_DETAIL_BATTLE_BOX}，推图结束")  # 记录跳过原因。
             self._close_stage_detail()  # 关详情页回关卡列表。
             return None  # 判不了可推性：交调用方停止找关卡。
-        if not self.is_feature_enabled(battle_box):  # 灰白禁用：该关不可推（门票耗尽/已通关不可重复挑战）。
-            self.log_info(f"{row.stage_id} 详情页「战斗」为灰白禁用态（门票耗尽等），试上一行")  # 记录结束原因。
+        if not self.is_feature_enabled(battle_box):  # 当前关卡战斗按钮禁用。
+            self.log_info(f"{row.stage_id} 详情页「战斗」为灰白禁用态，试上一行")  # 记录结束原因。
             self._close_stage_detail()  # 关详情页回关卡列表（下一行还要在列表上点）。
             return False  # 继续试上一行。
         self.log_info(f"{row.stage_id} 详情页「战斗」可用，点击进入战斗")  # 记录推进（可能先播剧情）。
         self.click_box(battle_box, after_sleep=2)  # 点「战斗」进入战斗链。
         return True  # 已开战。
 
-    def _sweep_stage(self, stage_id):  # 扫荡：点配置关卡行 → 详情页「快速战斗」（次数拉满）→ 结算回列表，循环到不可用（耗尽）。
-        for round_index in range(1, _SWEEP_MAX_ROUNDS + 1):  # 带上限防死循环（次数拉满后正常一轮即耗尽）。
-            row = self._locate_stage_row(stage_id)  # 定位配置关卡（当前屏没有会滚动查找；行框对应当前屏幕，可直接点击）。
-            if row is None:  # 整份列表都没有该关 = 该关尚未通关/未开放（不是识别失败），不做任何降级替代。
-                self.log_warning(f"列表中没有可扫荡关卡 {stage_id}（尚未通关/未开放），跳过扫荡")  # 记录跳过原因。
-                return  # 结束扫荡。
-            # 行上的已通关标记（√ / CLEAR / REPEAT）一律不看、也不解析：能否扫荡以关卡详情页的
-            # 「快速战斗」判态为准（门票用光时详情页仍可打开）。
-            self.click_box(self._row_box(row), after_sleep=2)  # 点关卡行进入关卡详情页。
-            if not self.wait_feature(_SWEEP_CLOSE_FEATURE, time_out=_STAGE_ENTER_TIMEOUT, raise_if_not_found=False):  # 等详情页就位（右上关闭按钮特征）。
-                self.log_info(f"{stage_id} 点开后未进入关卡详情页（已通关但不可重复挑战会弹提示、停在列表），跳过扫荡")  # 记录跳过原因。
-                return  # 仍在关卡列表页：无需关页，直接结束扫荡（交由调用方回菜单页）。
-            quick_box = self._optional_box(_SWEEP_QUICK_BOX)  # 「快速战斗」区域。
-            if quick_box is None:  # 区域特征解析不出来（coco 缺失/加载失败）——与「按钮不可用」是两种问题，分开记日志。
-                self.log_warning(f"缺少区域特征 {_SWEEP_QUICK_BOX}，跳过扫荡")  # 记录跳过原因。
-                self._close_stage_detail()  # 关闭详情页回列表。
-                return  # 结束扫荡。
-            enabled = self.is_feature_enabled(quick_box)  # 色彩判态：彩色=可用，灰白=禁用。
-            self.log_debug(f"{stage_id}「快速战斗」区域 {quick_box}，色彩判态 {enabled}")  # 判态明细便于实机校准。
-            if not enabled:  # 灰白禁用：门票已被推图耗尽，或该关当前不可重复挑战。
-                self.log_info(f"{stage_id}「快速战斗」为灰白禁用态（与剧情共用门票，可能已被推图耗尽；或该关不可重复挑战），扫荡结束")  # 记录结束原因。
-                self._close_stage_detail()  # 关闭详情页回列表。
-                return  # 结束扫荡。
-            self._run_quick_battle(quick_box, label=f"扫荡 {stage_id} 第 {round_index} 轮")  # 快速战斗链（拉满 → 开始 → 等结算 → 点确认）。
-            if self._detail_page_open():  # 结算关闭后落回关卡详情页（扫荡页面的默认落点）。
-                self._close_stage_detail()  # 先关详情页退回活动关卡列表，下一轮重新定位关卡行。
-            self.assert_screen("event_stage_page", time_out=15)  # 确认已回到活动关卡列表界面。
+    @staticmethod
+    def _detail_ids(texts):
+        return {stage for text in texts
+                for number in _DETAIL_ID.findall(unicodedata.normalize("NFKC", text))
+                for stage in event_stage.stage_id_candidates(f"1-{number}")}
+
+    def _detail_stage_id(self):
+        # 先读详情标题，小分辨率沿用关卡 OCR 的预放大；布局偏移时回退原区域。
+        title = self.box_of_screen_scaled(2560, 1440, 874, 758, 1220, 841, hcenter=True)
+        ids = self._detail_ids(block.text for block in self._ocr_region(title))
+        if not ids:
+            words = self.ocr(x=0.32, y=0.5, to_x=0.68, to_y=0.66)
+            ids = self._detail_ids(word.name for word in words)
+        return ids.pop() if len(ids) == 1 else None
+
+    def _sweep_button(self, quick_box):
+        def probe():
+            if not self._detail_page_open() or self._list_area_frame(quick_box) is None:
+                return None
+            if self.is_feature_enabled(quick_box):
+                return "enabled"
+            # 详情遮罩或按钮尚未渲染时，灰色背景不足以确认禁用。
+            if self.ocr(x=0.49, y=0.79, to_x=0.68, to_y=0.91,
+                        match=re.compile(r"快速战斗|快速戰鬥|速战速决|QUICK.*BATTLE|クイック戦闘|簡易戦闘", re.I)):
+                return "disabled"
+            return None
+
+        state = self._wait_outcome(probe, time_out=_STAGE_ENTER_TIMEOUT, stable=1.5)
+        if state is None:
+            raise WaitFailedException("快速战斗按钮状态不稳定")
+        return state == "enabled"
+
+    def _sweep_landing(self):
+        if self._detail_page_open():
+            return "detail"
+        if self.is_screen("event_stage_page"):
+            return "list"
+        return None
+
+    def _sweep_stage(self, stage_id):
+        reuse = False
+        for round_index in range(1, _SWEEP_MAX_ROUNDS + 1):
+            if not reuse:
+                layout = self._prepare_stage_list()
+                row = self._locate_stage_row(stage_id)
+                if layout is not None and self._region_changed(layout, self._stage_layout()):
+                    raise WaitFailedException("难度栏已变化，放弃旧扫荡坐标")
+                if row is None:
+                    self._event_pending = True
+                    self.log_warning(f"未定位到扫荡目标 {stage_id}，跳过扫荡")
+                    return
+                self.click_box(self._row_box(row), after_sleep=2)
+                if not self.wait_feature(_SWEEP_CLOSE_FEATURE, time_out=_STAGE_ENTER_TIMEOUT, raise_if_not_found=False):
+                    self._event_pending = True
+                    self.log_info(f"{stage_id} 未进入关卡详情页，跳过扫荡")
+                    return
+                actual = self._detail_stage_id()
+                if actual != stage_id or row.source != event_stage.SOURCE_NUMBER:
+                    actual = self._wait_outcome(self._detail_stage_id, time_out=_STAGE_ENTER_TIMEOUT, stable=0.4)
+                if actual != stage_id:
+                    self._event_pending = True
+                    self.log_warning(f"扫荡目标 {stage_id} 与详情 {actual or '未知'} 未能核对，停止本次扫荡")
+                    self.save_failure_screenshot("扫荡关卡核对")
+                    self._close_stage_detail()
+                    return
+            quick_box = self._optional_box(_SWEEP_QUICK_BOX)
+            if quick_box is None:
+                self._event_pending = True
+                self.log_warning(f"缺少区域特征 {_SWEEP_QUICK_BOX}，跳过扫荡")
+                self._close_stage_detail()
+                return
+            enabled = self._sweep_button(quick_box)
+            if reuse and self._detail_stage_id() != stage_id:
+                self._close_stage_detail()
+                reuse = False
+                continue
+            if not enabled:
+                self.log_info(f"{stage_id} 快速战斗不可用，结束扫荡")
+                self._close_stage_detail()
+                return
+            result = self._run_quick_battle(quick_box, label=f"扫荡 {stage_id} 第 {round_index} 轮")
+            reuse = False
+            landing = self._wait_outcome(self._sweep_landing, time_out=15, stable=0.5)
+            if landing is None:
+                raise WaitFailedException("扫荡结算后未确认详情页或关卡列表")
+            if landing == "detail":
+                reuse = result == "success" and self._detail_stage_id() == stage_id
+                if not reuse or round_index == _SWEEP_MAX_ROUNDS:
+                    self._close_stage_detail()
+            if result != "success":
+                self._event_pending = True
+                return
+        self._event_pending = True
         self.log_warning(f"扫荡达到轮次上限 {_SWEEP_MAX_ROUNDS} 轮，结束")  # 上限兜底（异常状态）。
 
     def _story_entry_boxes(self):  # 菜单页各 STORY 入口命中框（按 _STORY_MENU_PATTERNS 优先级：STORY II → STORY I）；未出现的跳过。

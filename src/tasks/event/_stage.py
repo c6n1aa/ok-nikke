@@ -4,6 +4,8 @@
 推图、扫荡与挑战共用这里的「点开一行 → 判落点 → 详情页判态 → 快速战斗」原语。
 """
 
+import re
+
 import cv2  # OpenCV：按区域预放大后再送 OCR（检测器不放大输入，低分辨率下小字会丢）。
 from ok.feature.Box import Box  # 解析层行框（x1,y1,x2,y2 四元组）转可点击 Box。
 from ok.task.exceptions import WaitFailedException  # 战斗等待超时等流程断言抛出的等待失败异常。
@@ -16,9 +18,12 @@ from src import (
 from src.tasks.event._const import (
     _STAGE_ENTER_TIMEOUT,
     _STAGE_LIST_BOX,
+    _STAGE_MODE_BOX,
     _STAGE_SCAN_MAX_SCROLLS,
     _STAGE_SWIPE_START_RATIO,
+    _STORY_BATTLE_TIMEOUT,
     _STORY_DIALOG_WAIT,
+    _STORY_FIELD_CHANGED_FEATURE,
     _STORY_POLL_INTERVAL,
     _STORY_SKIP_MAX,
     _SWEEP_BATTLE_TIMEOUT,
@@ -113,6 +118,42 @@ class EventStageMixin:
                                post_action=self._story_poll_throttle,  # 轮询节流（见 _STORY_POLL_INTERVAL）。
                                raise_if_not_found=False)  # 超时返回 None，由调用方判「判不了」。
 
+    def _return_landing(self):
+        if self.is_screen("conversation"):
+            return "story"
+        if self._in_battle_page():
+            return "battle"
+        if self.feature_exists(_STORY_FIELD_CHANGED_FEATURE) and self.find_one(_STORY_FIELD_CHANGED_FEATURE) is not None:
+            return "field"
+        if self._detail_page_open():
+            return None
+        if self.is_screen("event_stage_page"):
+            if self._unlock_notice() is not None:
+                return "unlock"
+            if not self.ocr(x=0.33, y=0.6, to_x=0.67, to_y=1,
+                            match=[self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN,
+                                   self._CLICK_TO_PROCEED_PATTERN]):
+                return "list"
+        elif self._probe_event_main():
+            return "area"
+        return None
+
+    def _after_story_result(self):
+        landing = self._wait_outcome(self._return_landing, time_out=_STORY_DIALOG_WAIT, stable=0.6,
+                                     immediate=("story", "battle", "field"), interval=_STORY_POLL_INTERVAL)
+        if landing == "story":
+            self._skip_story_if_present()
+            landing = self._wait_outcome(self._return_landing, time_out=5, stable=0.6,
+                                         immediate=("field", "battle"), interval=_STORY_POLL_INTERVAL)
+        if landing == "unlock":
+            self._prepare_stage_list()
+            return "list"
+        if landing in ("list", "area", "battle"):
+            return landing
+        if landing is None:
+            self.dismiss_all_popups(wait_for_popup=False, time_out=5)
+        return "area" if self._field_changed_stop() else "list"
+
     def _skip_story_if_present(self, time_out=_STORY_DIALOG_WAIT):  # 剧情对话界面出现则点跳过；未播剧情直接返回。
         """点关卡/进下一关/结算返回后都可能先播剧情（首次进非可重复挑战的关卡必有）。
 
@@ -123,7 +164,7 @@ class EventStageMixin:
         if not self.wait_until(lambda: self.is_screen("conversation") or self._in_battle_page(),  # 剧情界面出现，或已直接进入战斗（无剧情）。
                                time_out=time_out, settle_time=0,  # 两信号都在场即返回，无需稳定窗口。
                                post_action=self._story_poll_throttle):  # 轮询节流（见 _STORY_POLL_INTERVAL）。
-            self.log_warning("未识别到剧情界面与战斗界面，按无剧情继续")  # 交由后续战斗等待兜底。
+            self.log_debug("尚未识别到剧情或战斗，继续判断落点")  # 交由后续战斗等待兜底。
             return False  # 未处理剧情。
         if not self.is_screen("conversation"):  # 已进入战斗界面 = 本次无剧情。
             return False  # 无事可做。
@@ -139,23 +180,109 @@ class EventStageMixin:
     def _story_poll_throttle(self):  # 等待循环节流：挂在 post_action 上，未命中那轮才执行。
         self.sleep(_STORY_POLL_INTERVAL)  # 降低采样频率（窗口与判据不变）。
 
+    def _stage_layout(self):
+        """比较难度栏的画面，不操作难度开关。"""
+        box = self._optional_box(_STAGE_MODE_BOX)
+        area = self._list_area_frame(box) if box else None
+        if area is None:
+            return None
+        return cv2.resize(area, (48, 16), interpolation=cv2.INTER_AREA)
+
+    def _unlock_notice(self):
+        """返回继续按钮，False 表示仅识别到解锁提示，None 表示未见提示。"""
+        words = self.ocr(x=0.3, y=0.28, to_x=0.7, to_y=0.94)
+        text = "".join(w.name for w in words).replace(" ", "")
+        if not re.search(r"难度开启|難度開啟|(?:HARD|困难|困難|难度|難度).*(?:解锁|解鎖|開放|开放|开启|開啟)|UNLOCK|難易度.*解放", text, re.I):
+            return None
+        return next((w for w in words if re.search(r"点击继续|點擊繼續|tap.*continue|タップ.*続", w.name, re.I)), False)
+
+    def _prepare_stage_list(self):
+        notice = self._unlock_notice()
+        if notice is False:
+            notice = self.wait_until(self._unlock_notice, time_out=5, settle_time=0,
+                                     post_action=self._story_poll_throttle, raise_if_not_found=False)
+            if not notice and self._unlock_notice() is not None:
+                raise WaitFailedException("解锁提示仍在，未确认继续按钮")
+        if notice:
+            self.click_box(notice, after_sleep=1)
+
+            def ready():
+                if self.is_screen("event_stage_page") and self._unlock_notice() is None:
+                    return "ready"
+                return None
+
+            if not self._wait_outcome(ready, time_out=10, stable=1, interval=0.3):
+                raise WaitFailedException("解锁提示未消失或关卡列表未稳定")
+        return self._stage_layout()
+
+    @staticmethod
+    def _stage_direction(rows, stage_id):
+        numbers = [row.stage_id for row in rows if row.source == event_stage.SOURCE_NUMBER and row.stage_id]
+        if len(numbers) < 2 or stage_id not in event_stage.ALLOWED_IDS:
+            return None
+        if any(n not in event_stage.ALLOWED_IDS or n.split("-")[0] != stage_id.split("-")[0] for n in numbers):
+            return None
+        ids = [int(n.split("-")[1]) for n in numbers]
+        if any(not 0 < b - a <= 2 for a, b in zip(ids, ids[1:], strict=False)):
+            return None
+        target = int(stage_id.split("-")[1])
+        if ids[0] < target < ids[-1]:
+            return "gap"
+        return "down" if target > ids[-1] else "up"
+
+    def _directed_stage(self, box, stage_id, direction):
+        layout = self._stage_layout()
+        for _ in range(_STAGE_SCAN_MAX_SCROLLS):
+            if direction == "gap":
+                self.next_frame()  # read_rows 在新帧重新执行序列缺口补扫。
+            elif direction == "down":
+                if not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):
+                    break
+            elif not self._scroll_area(self._swipe_list_down, box, _STAGE_SWIPE_START_RATIO, 1):
+                break
+            if layout is not None and self._region_changed(layout, self._stage_layout()):
+                self._prepare_stage_list()
+                break
+            rows = self._stage_rows(box)
+            row = event_stage.find_stage(rows, stage_id)
+            if row is not None:
+                return row
+            if direction == "gap":
+                break
+            if self._stage_direction(rows, stage_id) != direction:
+                self.next_frame()
+                return event_stage.find_stage(self._stage_rows(box), stage_id)
+        return None
+
     def _locate_stage_row(self, stage_id):  # 查找指定关卡行并返回（行框对应当前屏幕，可直接点击）；未找到返回 None。
-        """先在当前屏找：进关卡页时列表停在当前进度关，能命中就不动列表。当前屏没有才归一到顶部再逐屏下滚
-        查找——扫荡目标都是已通关的关卡，通常在当前进度关上方，当前屏不一定看得到（列表停在进度关处）。"""
+        """先查当前屏和可靠编号指示的方向，失败时从顶部完整扫描一次。"""
         box = self._stage_list_box()  # 列表区（同时是滚动区）。
         if box is None:  # 区域缺失。
             return None  # 无法定位。
-        row = event_stage.find_stage(self._stage_rows(box), stage_id)  # 先在当前屏找。
+        rows = self._stage_rows(box)
+        row = event_stage.find_stage(rows, stage_id)
         if row is not None:  # 当前屏命中。
             self.log_debug(f"当前屏定位到关卡 {stage_id}（行框 {row.box}）")  # 定位过程便于校准。
             return row  # 返回可点击的行条目。
+        direction = self._stage_direction(rows, stage_id)
+        if direction:
+            self.log_debug(f"扫荡目标 {stage_id} 查找方向 {direction}")
+            row = self._directed_stage(box, stage_id, direction)
+            if row is not None:
+                return row
+        elif sum(r.source == event_stage.SOURCE_NUMBER for r in rows) >= 2:
+            self.next_frame()
+            row = event_stage.find_stage(self._stage_rows(box), stage_id)
+            if row is not None:
+                return row
+        self.log_debug(f"扫荡目标 {stage_id} 回退完整搜索")
         self._scroll_list_to_top(box, _STAGE_SWIPE_START_RATIO)  # 当前屏没有才归一到顶部，再向下逐屏找。
         for index in range(_STAGE_SCAN_MAX_SCROLLS):  # 逐屏查找（带上限防死循环）。
             row = event_stage.find_stage(self._stage_rows(box), stage_id)  # 在当前屏解析结果里按编号定位。
             if row is not None:  # 命中（行框即当前屏坐标）。
                 self.log_debug(f"第 {index + 1} 屏定位到关卡 {stage_id}（行框 {row.box}）")  # 定位过程便于校准。
                 return row  # 返回可点击的行条目。
-            if not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):  # 下滚一屏步；到底返回 False。
+            if index + 1 == _STAGE_SCAN_MAX_SCROLLS or not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):  # 下滚一屏步；到底返回 False。
                 break  # 到底仍未命中。
         self.log_debug(f"逐屏查找未定位到关卡 {stage_id}")  # 记录未命中。
         return None  # 未找到。
@@ -164,19 +291,32 @@ class EventStageMixin:
         self.wait_click_feature(_SWEEP_CLOSE_FEATURE, raise_if_not_found=True, after_sleep=1)  # 点详情页右上关闭按钮。
         self.assert_screen(to_screen, time_out=15)  # 确认回到目标列表界面（默认活动关卡列表）。
 
-    def _run_quick_battle(self, quick_box, label="快速战斗"):  # 详情页「快速战斗」链：点按钮 → 次数弹窗拉满 → 开始 → 等结算 → 点结算确认。返回结算结果。
-        self.click_box(quick_box, after_sleep=1)  # 点「快速战斗」，弹出次数选择弹窗（与个人突袭同款 UI）。
-        self.wait_feature(_SWEEP_PAGE_FEATURE, time_out=10, raise_if_not_found=True)  # 等次数选择弹窗就位（缺失抛异常由 try_step 恢复）。
-        max_btn = self.find_one(_SWEEP_MAX_FEATURE)  # 次数「拉满」按钮（弹窗可能已默认最大值）。
-        if max_btn is not None:  # 识别到拉满按钮。
-            self.click_box(max_btn, after_sleep=1)  # 点拉满剩余次数（默认取最大）。
-            self.log_info(f"{label}次数弹窗：已点「拉满」，按最大次数开始")  # 记录拉满命中，便于核对每次消耗。
-        else:  # 未识别到拉满按钮。
-            self.log_info(f"{label}次数弹窗：未识别到「拉满」按钮，按弹窗默认次数开始")  # 记录兜底路径（可能每次只消耗 1 次）。
-        self.click_box(_SWEEP_START_BOX, after_sleep=1)  # 点开始：快速战斗直接跳结算画面，不进战斗界面。
-        result, confirm_box = self.wait_battle_finish(time_out=_SWEEP_BATTLE_TIMEOUT)  # 节流等待快速战斗结算画面（只检测不点击）。
+    def _quick_landing(self):
+        if self.find_one(_SWEEP_PAGE_FEATURE) is not None:
+            return "count"
+        if self._in_battle_page():
+            return "battle"
+        if self._victory_settle_still_visible() or self.find_one("battle_finish_failed") is not None:
+            return "result"
+        return None
+
+    def _wait_quick_landing(self):
+        return self._wait_outcome(self._quick_landing, time_out=10, stable=0.3, immediate=("result", "battle"))
+
+    def _run_quick_battle(self, quick_box, label="快速战斗"):
+        self.click_box(quick_box, after_sleep=1)
+        landing = self._wait_quick_landing()
+        if landing is None:
+            raise WaitFailedException("未识别到快速战斗次数框、战斗或结算")
+        if landing == "count":
+            max_btn = self.find_one(_SWEEP_MAX_FEATURE)
+            if max_btn is not None:
+                self.click_box(max_btn, after_sleep=1)
+            self.click_box(_SWEEP_START_BOX, after_sleep=1)
+        timeout = _STORY_BATTLE_TIMEOUT if landing == "battle" else _SWEEP_BATTLE_TIMEOUT
+        result, confirm_box = self.wait_battle_finish(time_out=timeout, first_check_delay=0 if landing == "result" else 1)
         if confirm_box is None:  # 未识别到结算画面。
             raise WaitFailedException("未识别到快速战斗结算画面")  # 抛异常由 try_step 恢复。
-        self.log_info(f"{label}快速战斗结束（{result}）")  # 记录结算结果。
+        self.log_info(f"{label}结束（{result}）")  # 记录结算结果。
         self.click_box(confirm_box, after_sleep=2)  # 点结算确认关闭结果画面。
         return result  # 返回结算结果供调用方记录。

@@ -117,7 +117,30 @@ class TestShopTask(TaskTestCase):
         click_patch = patch.object(self.task, "click_box")
         return wait_patch, find_patch, click_patch
 
+    def test_purchase_result_requires_positive_evidence(self):
+        with patch.object(self.task, "_hit_no_currency", return_value=False), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "ocr", side_effect=[[], [], [object()]]), \
+                patch.object(self.task, "_is_sold_out", return_value=True), \
+                patch.object(self.task, "is_screen", side_effect=[False, True]):
+            self.assertIsNone(self.task._purchase_result(None))
+            self.assertEqual("sold", self.task._purchase_result(None))
+            self.assertEqual("reward", self.task._purchase_result(None))
+
+    def test_unconfirmed_purchase_prevents_retry(self):
+        from ok.task.exceptions import WaitFailedException
+        wait, find, click = self._patch_dialog_present()
+        with patch.object(self.task, "click"), wait, find, click as confirm, \
+                patch.object(self.task, "_wait_outcome", return_value=None), \
+                patch.object(self.task, "_exit_to_lobby"), patch.object(self.task, "_enter_general_shop") as enter:
+            with self.assertRaises(WaitFailedException):
+                self.task._buy_cell("shop_buy_confirm", row=1, col=1)
+            self.task._combined_shop_step()
+        confirm.assert_called_once()
+        enter.assert_not_called()
+
     def test_buy_cell_waits_for_dialog_before_acting(self):
+        self.enterContext(patch.object(self.task, "_wait_outcome", return_value="reward"))
         # 拆分核心：先独立等待「弹窗已出现」（wait_feature 事件驱动），再查 MAX、再点确认。
         wait_patch, find_patch, click_patch = self._patch_dialog_present()
         with patch.object(self.task, "click"), \
@@ -149,6 +172,7 @@ class TestShopTask(TaskTestCase):
         dismiss_mock.assert_not_called()  # 也不做购买成功的收尾清理。
 
     def test_buy_cell_clicks_max_without_waiting_when_present(self):
+        self.enterContext(patch.object(self.task, "_wait_outcome", return_value="reward"))
         # 弹窗已渲染后，MAX 存在性由单帧 find_one 判定：命中则点击，且不再用带超时的等特征。
         max_box = Box(10, 10, 20, 20, name="shop_buy_max")
         wait_patch, find_patch, click_patch = self._patch_dialog_present(max_box=max_box)
@@ -185,6 +209,7 @@ class TestShopTask(TaskTestCase):
         self.assertEqual(3, close_call.kwargs["time_out"])  # 关闭按钮等待超时。
 
     def test_buy_cell_returns_true_when_no_currency_absent(self):
+        self.enterContext(patch.object(self.task, "_wait_outcome", return_value="reward"))
         # 未弹资金不足提示：清遮罩弹窗后按购买成功收尾。
         wait_patch, find_patch, click_patch = self._patch_dialog_present()
         with patch.object(self.task, "click"), wait_patch, find_patch, click_patch, \

@@ -257,9 +257,13 @@ class EventEntryMixin:
     def _run_event_subflows(self):  # 在活动主页内逐入口探测并执行已开启的子流程（大小活动差异由「探测不到即跳过」吸收）。
         for label in _SUBFLOW_ORDER:  # 按 _SUBFLOW_ORDER 顺序分派。
             if not self.is_screen("event_main"):  # 上一子流程中途恢复回了大厅/别的页面：菜单带与入口都不在，继续探测只会误判。
+                self._event_pending = True
                 self.log_warning(f"执行 {label} 前不在活动主页，中止剩余子流程")  # 记录中止原因（正常收尾由 run 统一负责）。
                 return  # 中止剩余子流程，避免在错误页面上继续探测。
-            getattr(self, _SUBFLOW_METHODS[label])()  # 调用 _do_* 入口方法（内部做开关/探测/try_step）。
+            if getattr(self, _SUBFLOW_METHODS[label])() is False:  # 子流程明确报告无法恢复菜单。
+                self._event_pending = True
+                self.log_warning(f"{label} 后未确认活动菜单，中止剩余子流程")
+                return
         for label in _SKIPPED_ENTRIES:  # 尚未接入的入口：仅探测并记录，不执行（本期为空）。
             if self._probe_entry(label):  # 探测到该入口。
                 self.log_info(f"探测到 {label}，尚未接入，跳过")  # 记录跳过。
@@ -276,20 +280,46 @@ class EventEntryMixin:
             return  # 结束本子流程。
         if self._entry_locked_skip("签到"):  # 往期活动/未开放入口：文字可读但点击无效。
             return  # 结束本子流程。
-        if self.try_step(self._flow_checkin, name="签到", raise_on_fail=False):  # 签到整体流程用恢复协议包裹（自足重入）。
+        self._checkin_pending = False
+        if self.try_step(self._flow_checkin, name="签到", raise_on_fail=False) and not self._checkin_pending:  # 签到流程确认完成后才写入身份键。
             self._mark_subflow_done("签到")  # 成功才记录完成状态。
         else:  # 恢复重试耗尽。
-            self.log_warning("签到子流程多次失败，跳过")  # 记录失败原因。
+            self._event_pending = True
+            self.log_warning("签到结果待核实")  # 记录失败原因。
 
     def _do_story(self):  # 剧情子流程：开关（剧情/扫荡任一开启）→ 探测（STORY II/I/加成 任一）→ try_step。
         if not self.config.get("剧情") and not self.config.get("扫荡"):  # 推图与扫荡都未开启。
             self.log_info("剧情与扫荡均未开启，跳过")  # 记录跳过原因。
-            return  # 结束本子流程。
+            return None  # 结束本子流程。
         if not self._probe_entry("剧情"):  # 探测不到剧情入口。
             self.log_info("未探测到剧情入口，跳过")  # 记录跳过原因。
-            return  # 结束本子流程。
-        if not self.try_step(self._flow_story, name="剧情", raise_on_fail=False):  # 剧情整体流程（含扫荡）用恢复协议包裹。
+            return None  # 结束本子流程。
+        finished = self.try_step(self._flow_story, name="剧情", raise_on_fail=False)
+        if not finished:
+            self._event_pending = True
             self.log_warning("剧情子流程多次失败，跳过")  # 记录失败原因。
+        return self._resume_after_story(finished)
+
+    def _resume_after_story(self, finished):
+        """只恢复活动菜单，不重跑剧情或扫荡。剧情子页与菜单可能共用标题。"""
+        if not finished or not self._probe_event_main():
+            try:
+                if self._probe_event_context():
+                    self._ensure_event_menu()
+                elif self._current_event is not None and self.is_screen("lobby"):
+                    self._nav_to_event_main()
+                else:
+                    return False
+            except WaitFailedException as exc:
+                self.log_warning(f"剧情后恢复活动菜单失败，{exc}")
+                return False
+
+        def menu_ready():
+            if self._probe_event_main() and self._probe_menu_entries():
+                return "menu"
+            return None
+
+        return bool(self._wait_outcome(menu_ready, time_out=6, interval=0.3, stable=0.4))
 
     def _do_challenge(self):  # 挑战子流程：开关 → 探测 → try_step。
         if not self.config.get("挑战"):  # 用户未启用挑战子流程。
@@ -301,6 +331,7 @@ class EventEntryMixin:
         if self._entry_locked_skip("挑战"):  # 往期活动/未开放入口：文字可读但点击无效。
             return  # 结束本子流程。
         if not self.try_step(self._flow_challenge, name="挑战", raise_on_fail=False):  # 挑战整体流程用恢复协议包裹。
+            self._event_pending = True
             self.log_warning("挑战子流程多次失败，跳过")  # 记录失败原因。
 
     def _do_mission(self):  # 任务子流程：开关 → 探测（大活动专属区 / 小活动菜单带）→ try_step。
@@ -313,6 +344,7 @@ class EventEntryMixin:
         if self._entry_locked_skip("任务"):  # 往期活动/未开放入口：文字可读但点击无效。
             return  # 结束本子流程。
         if not self.try_step(self._flow_mission, name="任务", raise_on_fail=False):  # 任务整体流程用恢复协议包裹。
+            self._event_pending = True
             self.log_warning("任务子流程多次失败，跳过")  # 记录失败原因。
 
     def _do_shop(self):  # 商店子流程：开关（默认关闭）→ 本活动完成状态 → 探测 → try_step（非幂等流程，留 v1.5）。
@@ -327,7 +359,4 @@ class EventEntryMixin:
             return  # 结束本子流程。
         if self._entry_locked_skip("商店"):  # 往期活动/未开放入口：文字可读但点击无效。
             return  # 结束本子流程。
-        if self.try_step(self._flow_shop, name="商店", raise_on_fail=False):  # 商店整体流程用恢复协议包裹。
-            self._mark_subflow_done("商店")  # 成功才记录完成状态（失败不落盘，下次可重试）。
-        else:  # 恢复重试耗尽。
-            self.log_warning("商店子流程多次失败，跳过")  # 记录失败原因。
+        self._report_result("活动商店", "暂未支持")

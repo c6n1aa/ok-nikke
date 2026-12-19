@@ -1,5 +1,6 @@
 import re  # 正则模块，用于 OCR 关键词的部分匹配。
 import time  # 时间模块，用于竞技场入口赛跑的补点计时。
+from dataclasses import dataclass, field  # 新人竞技场单轮候选与本次运行状态。
 
 import cv2  # OpenCV，战力数字区域 OCR 前的放大预处理。
 from ok import og  # 全局单例，读取当前执行任务以判断是否由日常编排。
@@ -24,7 +25,7 @@ _OPEN_PATTERN = re.compile(r"OPEN", re.IGNORECASE)
 # 新人竞技场稳定战力压制比例：己方战力 * 0.846 > 对手战力才视为可稳定压制。
 _ROOKIE_ARENA_CP_RATIO = 0.846
 
-# 新人竞技场刷新对手列表的最大次数：用尽后结束子流程（标记完成）。
+# 新人竞技场每次选人的刷新上限。
 _ROOKIE_ARENA_MAX_REFRESH = 10
 
 # 冠军竞技场战力对比条两段颜色的色相带（OpenCV HSV，H 0~180）：左段红橙渐变、右段纯蓝。
@@ -79,6 +80,27 @@ _ROOKIE_CP_ENCOUNTER_PAIRS = (
     ("box_rookie_arena_o2_cp", "box_rookie_arena_o2_free_encounter"),  # 2号对手。
     ("box_rookie_arena_o3_cp", "box_rookie_arena_o3_free_encounter"),  # 3号对手。
 )
+
+
+@dataclass(frozen=True)
+class _RookieOpponent:
+    slot: int  # 对手在列表中的位置，从 1 开始。
+    player: int | None = None  # 策略关闭时不读取双方战力。
+    opponent: int | None = None
+
+    @property
+    def encounter(self):
+        return _ROOKIE_CP_ENCOUNTER_PAIRS[self.slot - 1][1]
+
+
+@dataclass
+class _RookieRun:
+    """仅本次新人竞技场使用，导航恢复后保留败北记录和刷新次数。"""
+
+    defeated_cp: set[int] = field(default_factory=set)
+    refresh_reason: str = ""
+    refreshes: int = 0
+    pending: bool = False
 
 
 class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截战/竞技场等子流程。
@@ -501,14 +523,18 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         if self.is_done("rookie_arena", "day"):  # 本周期内已完成则直接跳过。
             self.log_info("今日新人竞技场已完成，跳过")  # 记录跳过原因。
             return  # 结束本子流程。
+        run = _RookieRun()
         success = self.try_step(  # 新人竞技场整体流程以方舟为起点，用恢复协议包裹。
-            lambda: self._do_rookie_arena_flow(),  # 执行新人竞技场流程。
+            lambda: self._do_rookie_arena_flow(run),  # 执行新人竞技场流程。
             name="新人竞技场",  # 步骤名用于日志与失败截图。
             raise_on_fail=False,  # 多次失败后跳过而非抛异常。
         )
         if not success:  # 流程多次失败。
             self.log_warning("新人竞技场流程多次失败，跳过")  # 记录跳过原因。
             return  # 不标记完成，下次可重试。
+        if run.pending:
+            self._report_result("新人竞技场", "待核实")
+            return
         self.mark_done("rookie_arena", "day")  # 记录本周期已完成。
         self.log_info("新人竞技场任务完成")  # 记录子流程完成。
 
@@ -534,7 +560,7 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         self._nav_to_ark()  # 确保处于方舟界面（过场动画容忍与恢复/冷启动分流均在 ensure_screen 内）。
         self.transition("arena", click_feature="ark_pvp", wait_confirm=10, after_sleep=3)  # 点击竞技场入口并确认已进入竞技场界面。
 
-    def _do_rookie_arena_flow(self):  # 新人竞技场整体流程：竞技场→新人竞技场→循环免费挑战→逐级返回方舟。
+    def _do_rookie_arena_flow(self, run: _RookieRun):  # 新人竞技场整体流程：竞技场→新人竞技场→循环免费挑战→逐级返回方舟。
         self._nav_to_arena()  # 确保处于竞技场界面（正常已就位；失败恢复回大厅后由此重新进入）。
         hit = self._click_entry_race_closed("rookie_arena", "rookie_arena")  # 点击新人竞技场入口并赛跑确认（目标界面 vs 赛季结束横幅）。
         if hit == "closed":  # 休赛期：入口在画面但已关闭，点击只弹出赛季结束横幅。
@@ -543,73 +569,168 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             return  # 正常返回，由调用方标记本周期已完成。
         if hit is None:  # 既未进入目标界面也未出现横幅：视为真实导航异常。
             raise WaitFailedException("新人竞技场入口点击后既未进入也未提示赛季结束")  # 抛异常由 try_step 恢复重试。
-        while True:  # 循环使用免费挑战次数（每天5次），直到免费挑战不可用或刷新对手用尽。
-            try:  # box_ 前缀特征为纯坐标区域，无模板可匹配，直接按标注坐标取区域。
-                encounter = self.get_box_by_name("box_rookie_arena_o1_free_encounter")  # 以1号对手免费挑战区域判断免费次数是否还有剩余。
-            except ValueError:  # 特征缺失。
-                encounter = None  # 视为免费次数已用尽。
-            # 动画容忍：按钮未渲染完成时色彩判态会误判为禁用，轮询等其稳定为可用。
-            if encounter is None or not self.wait_until(lambda enc=encounter: self.is_feature_enabled(enc), time_out=5, settle_time=1):  # 默认参数绑定本轮取到的区域，避免闭包读到下一轮重绑的值。
-                self.log_info("新人竞技场免费挑战次数已用尽")  # 记录结束原因。
-                break  # 结束循环。
-            target = self._rookie_arena_pick_opponent()  # 按对手选择策略确定要挑战的对手免费挑战区域名。
-            if target is None:  # 刷新用尽仍未找到战力压制对手。
-                break  # 结束循环（标记完成由调用方统一处理）。
-            self._rookie_arena_fight(target)  # 挑战所选对手并等待战斗结束，回到新人竞技场界面。
-        self._back_through_screens("arena", "ark")  # 逐级返回到方舟界面。
+        while not run.pending and self._rookie_free_available():
+            if run.refresh_reason:
+                if run.refreshes >= _ROOKIE_ARENA_MAX_REFRESH:
+                    self.log_warning(f"新人竞技场刷新达到 {run.refreshes} 次，仍未找到可确认的对手")
+                    run.pending = True
+                    break
+                run.refreshes += 1
+                self.log_info(f"新人竞技场{run.refresh_reason}，刷新对手（第 {run.refreshes} 次）")
+                if not self._rookie_refresh_opponents():
+                    self.log_warning("未确认新人竞技场列表已更新，停止挑战")
+                    run.pending = True
+                    break
+                run.refresh_reason = ""
+            target = self._rookie_arena_pick_opponent(run.defeated_cp)
+            if target is None:
+                self.log_warning("新人竞技场战力未能稳定识别，停止挑战")
+                run.pending = True
+                break
+            if target == "no_match":
+                run.refresh_reason = "没有符合条件的对手"
+                continue
+            if not self.is_feature_enabled(self._rookie_free_box(target.encounter)):
+                self.log_warning(f"未确认 {target.slot} 号对手可免费挑战，停止挑战")
+                run.pending = True
+                break
+            self._rookie_arena_fight(target, run)
+        self._back_through_screens("arena", "ark")
 
-    def _rookie_arena_pick_opponent(self):  # 按配置选择对手：策略关闭固定选最下面；开启时选稳定战力压制对手，否则刷新对手列表（最多10次）。
-        if not self.config.get("对手选择策略"):  # 对手选择策略已关闭。
-            self.log_info("对手选择策略已关闭，固定挑战最下面的对手")  # 记录选择方式。
-            return "box_rookie_arena_o3_free_encounter"  # 固定返回3号（最下面）对手。
-        refresh_count = 0  # 刷新对手列表次数统计。
-        while True:  # 循环读取战力并判断是否存在可稳定压制的对手。
-            player = self._rookie_arena_read_cp("box_rookie_arena_player_cp")  # OCR 读取己方战力。
-            if player is None:  # 己方战力读取失败无法比较。
-                self.log_warning("己方战力读取失败，回退固定挑战最下面的对手")  # 记录回退原因。
-                return "box_rookie_arena_o3_free_encounter"  # 保守回退固定最下面对手。
-            threshold = player * _ROOKIE_ARENA_CP_RATIO  # 稳定战力压制阈值：己方战力 * 0.846。
-            for cp_name, encounter_name in _ROOKIE_CP_ENCOUNTER_PAIRS:  # 自上而下检查 1-3 号对手。
-                opponent = self._rookie_arena_read_cp(cp_name)  # OCR 读取该对手战力。
-                if opponent is not None and threshold > opponent:  # 找到可稳定压制的对手。
-                    self.log_info(f"选择对手{encounter_name[-5]}：己方 {player} * 0.846 = {threshold:.0f} > 对手 {opponent}")  # 记录选择依据。
-                    return encounter_name  # 返回该对手的免费挑战区域名。
-            if refresh_count >= _ROOKIE_ARENA_MAX_REFRESH:  # 刷新次数已达上限。
-                self.log_warning(f"刷新 {refresh_count} 次仍未找到战力压制对手，结束新人竞技场")  # 记录结束原因。
-                return None  # 结束子流程。
-            self.wait_click_feature("rookie_arena_refresh", raise_if_not_found=True, after_sleep=3)  # 点击刷新对手列表并等待刷新完成。
-            refresh_count += 1  # 刷新次数加一。
-            self.log_info(f"未找到战力压制对手，刷新对手（第 {refresh_count} 次）")  # 记录刷新。
+    def _rookie_free_box(self, feature):
+        try:
+            encounter = self.get_box_by_name(feature)
+        except ValueError:
+            encounter = None
+        if encounter is None:
+            raise WaitFailedException(f"新人竞技场免费挑战区域缺失 {feature}")
+        return encounter
 
-    def _rookie_arena_read_cp(self, feature_name):  # 在指定战力标注区域内 OCR 读数，失败返回 None。
-        try:  # 区域特征可能缺失。
-            box = self.get_box_by_name(feature_name)  # 获取战力标注区域（已按当前分辨率缩放）。
-        except ValueError:  # 特征缺失。
-            return None  # 读取失败。
-        if box is None:  # 区域无效（如无可用帧）。
-            return None  # 读取失败。
-        # 战力是细描边小数字，直读易丢/错字符；2.5 倍 CUBIC 放大后 OCR（该倍数经竞技场战力区域插值矩阵实测最优）。
+    def _rookie_free_available(self):
+        encounter = self._rookie_free_box(_ROOKIE_CP_ENCOUNTER_PAIRS[0][1])
+        if self.wait_until(lambda: self.is_feature_enabled(encounter), time_out=5, settle_time=1):
+            return True
+        self.log_info("新人竞技场无剩余免费挑战")
+        return False
+
+    def _rookie_roster(self):
+        """比较对手头像、昵称和编队，避开右侧免费按钮与积分变化。"""
+        frame = self.frame
+        if frame is None:
+            return None
+        rows = []
+        for y in (727, 928, 1129):
+            box = self.box_of_screen_scaled(2560, 1440, 926, y, 1452, y + 111, hcenter=True)
+            crop = frame[box.y:box.y + box.height, box.x:box.x + box.width]
+            if not crop.size or crop.std() < 12:
+                return None
+            rows.append(cv2.resize(crop, (96, 20), interpolation=cv2.INTER_AREA))
+        return rows
+
+    def _rookie_refresh_opponents(self):
+        before = self._rookie_roster()
+        if before is None:
+            return False
+        self.wait_click_feature("rookie_arena_refresh", raise_if_not_found=True, after_sleep=0.5)
+        previous = None
+
+        def updated():
+            nonlocal previous
+            current = self._rookie_roster() if self.is_screen("rookie_arena") else None
+            if current is None:
+                previous = None
+                return None
+            # 稳定的新列表才可选人，固定第三位时必须确认第三行也变了。
+            changed = [cv2.absdiff(a, b).mean() > 6 for a, b in zip(before, current, strict=True)]
+            ready = any(changed) if self.config.get("对手选择策略") else changed[-1]
+            stable = previous is not None and all(cv2.absdiff(a, b).mean() < 3
+                                                   for a, b in zip(previous, current, strict=True))
+            previous = current if ready else None
+            return "updated" if ready and stable else None
+
+        return self._wait_outcome(updated, time_out=10, interval=0.3, stable=0.25) == "updated"
+
+    def _rookie_arena_pick_opponent(self, defeated_cp: set[int]):
+        """连续新帧确认同一候选。no_match 表示需刷新，None 表示读数不可靠。"""
+        if not self.config.get("对手选择策略"):
+            return _RookieOpponent(3)
+
+        def candidate():
+            player = self._rookie_arena_read_cp("box_rookie_arena_player_cp")
+            if player is None:
+                return None
+            missing = False
+            for slot, (cp_name, _) in enumerate(_ROOKIE_CP_ENCOUNTER_PAIRS, 1):
+                opponent = self._rookie_arena_read_cp(cp_name)
+                if opponent is None:
+                    missing = True
+                elif opponent not in defeated_cp and player * _ROOKIE_ARENA_CP_RATIO > opponent:
+                    return _RookieOpponent(slot, player, opponent)
+            return None if missing else "no_match"
+
+        return self._wait_outcome(candidate, time_out=5, interval=0.25, stable=0.25)
+
+    def _rookie_arena_read_cp(self, feature_name):
+        try:
+            box = self.get_box_by_name(feature_name)
+        except ValueError:
+            return None
+        return self._rookie_cp_value(box, 2.5)
+
+    def _rookie_cp_value(self, box, zoom):
+        if box is None:
+            return None
         texts = self.ocr(box=box, frame_processor=lambda image: cv2.resize(
-            image, None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC))  # 区域内 OCR 获取全部文本框。
-        if not texts:  # 无识别结果。
-            return None  # 读取失败。
-        digits = re.sub(r"\D", "", texts[-1].name or "")  # 取最后一段文字并去除非数字字符。
-        return int(digits) if digits else None  # 有数字返回数值，否则视为读取失败。
+            image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC))
+        # 拆框、混入字符和低置信度均不能用于战力比较。
+        if not texts or len(texts) != 1 or texts[0].confidence < 0.90:
+            return None
+        text = (texts[0].name or "").strip()
+        return int(text) if re.fullmatch(r"[1-9][0-9]{0,8}", text) else None
 
-    def _rookie_arena_fight(self, encounter_feature):  # 挑战所选对手：确认弹窗→快速战斗开关→进入战斗→等待结算→回到新人竞技场界面。
-        self.click_box(encounter_feature, raise_if_not_found=True, after_sleep=2)  # 点击对手的免费挑战区域进确认弹窗（box_ 前缀为纯坐标区域，按坐标点击）。
-        self.wait_feature("rookie_arena_battle_modal", raise_if_not_found=True)  # 等待确认战斗弹窗出现。
+    def _rookie_modal_cp(self):
+        if self.find_one("rookie_arena_battle_modal") is None:
+            return None
+        # 对战弹窗上方左侧为对手，下方右侧为本次出战编队。
+        opponent_box = self.box_of_screen_scaled(2560, 1440, 999, 584, 1179, 633, hcenter=True)
+        player_box = self.box_of_screen_scaled(2560, 1440, 1422, 728, 1613, 778, hcenter=True)
+        player = self._rookie_cp_value(player_box, 2)
+        opponent = self._rookie_cp_value(opponent_box, 2)
+        return (player, opponent) if player is not None and opponent is not None else None
+
+    def _rookie_arena_fight(self, target: _RookieOpponent, run: _RookieRun):
+        self.log_info(f"新人竞技场选择 {target.slot} 号对手")
+        self.click_box(target.encounter, after_sleep=1)
+        self.wait_feature("rookie_arena_battle_modal", raise_if_not_found=True)
+        if target.player is not None:
+            pair = self._wait_outcome(self._rookie_modal_cp, time_out=5, interval=0.25, stable=0.25)
+            if pair != (target.player, target.opponent):
+                self.log_warning(f"新人竞技场 {target.slot} 号战力复核未通过，列表（己方、对手）{target.player, target.opponent}，弹窗 {pair}")
+                run.refresh_reason = "战力复核未通过"
+                if self.find_one("rookie_arena_battle_modal") is not None:
+                    close = self.box_of_screen_scaled(2560, 1440, 1578, 194, 1612, 228, hcenter=True)
+                    self.click_box(close, after_sleep=0.5)
+                self.wait_until(lambda: self.find_one("rookie_arena_battle_modal") is None and
+                                self.is_screen("rookie_arena"), time_out=8, raise_if_not_found=True)
+                return
+            self.log_info(f"新人竞技场战力复核通过，己方 {target.player}，对手 {target.opponent}")
         try:  # 快速战斗开关区域特征可能缺失。
             quick_toggle = self.get_box_by_name("box_rookie_arena_quick_battle_feature")  # 获取快速战斗开关标注区域（纯坐标区域）。
         except ValueError:  # 特征缺失。
             quick_toggle = None  # 置空做兜底处理。
         if quick_toggle is not None and not self.is_feature_enabled(quick_toggle):  # 开关为灰白未激活态时先点击激活快速战斗。
             self.click_box(quick_toggle, after_sleep=1)  # 点击开关激活快速战斗。
-        self.click_box("box_rookie_arena_quick_battle", raise_if_not_found=True, after_sleep=5)  # 点击进入战斗并等待战斗加载。
-        result, confirm_box = self.wait_battle_finish(time_out=240)  # 节流等待战斗结束，只检测不点击。
+        self.click_box("box_rookie_arena_quick_battle", raise_if_not_found=True, after_sleep=0)  # 快速战斗由结算等待控制首次检测。
+        result, confirm_box = self.wait_battle_finish(time_out=240, first_check_delay=2)  # 节流等待战斗结束，只检测不点击。
         if result is None:  # 等待战斗结束超时。
             raise WaitFailedException("等待新人竞技场战斗结束超时")  # 抛异常由 try_step 恢复重试。
-        self.click_box(confirm_box, after_sleep=3)  # 点击结算确认/失败返回按钮回到新人竞技场界面。
+        run.refreshes = 0
+        if result == "failed":
+            run.refresh_reason = "战斗失败"
+            if target.opponent is not None:
+                run.defeated_cp.add(target.opponent)
+            self.log_warning(f"新人竞技场挑战 {target.slot} 号对手失败，有免费次数时刷新列表")
+        self.click_box(confirm_box, after_sleep=3)
         self.assert_screen("rookie_arena", time_out=15)  # 确认回到新人竞技场界面，供下一轮循环判定。
 
     def _hit_season_end_banner(self):  # 检测竞技场「赛季已结束」横幅：全宽横带、文字居中，点击后立即出现、约 2 秒内淡出。

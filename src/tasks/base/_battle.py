@@ -14,7 +14,7 @@ class BattleMixin:
     _BATTLE_FINISH_ESC_PATTERN = re.compile(r"\bESC\b", re.IGNORECASE)  # 结算界面 ESC 确认文字（OCR 部分匹配，忽略大小写）。
     _BATTLE_AUTO_BOXES = ("box_battle_auto_aim", "box_battle_auto_burst")  # 自动瞄准/自动爆裂按钮区域（coco 区域；彩色=已开启，灰白=已关闭）。
 
-    def wait_battle_finish(self, time_out=240, check_interval=3, settle_time=2):
+    def wait_battle_finish(self, time_out=240, check_interval=3, settle_time=2, *, first_check_delay=None):
         """节流轮询等待自动战斗结束，返回 (结果, 确认按钮框)，不自动点击。
 
         战斗时长不确定（约10秒~3分钟）：每 check_interval 秒才刷新一帧做单次
@@ -48,7 +48,9 @@ class BattleMixin:
         polls = 0  # 轮询计数，用于 debug 日志观察节流间隔。
         auto_checked = False  # 自动按钮只开启一次：放开会导致每轮轮询重复点击（按钮是开关，点第二次就关掉了）。
         while time.time() < deadline:  # 节流循环直到超时。
-            self.sleep(check_interval)  # 轻量等待，不抓帧不匹配。
+            delay = first_check_delay if not polls and first_check_delay is not None else check_interval
+            if delay > 0:
+                self.sleep(delay)
             self.next_frame()  # 刷新一帧，避免使用旧帧。
             polls += 1  # 轮询次数加一。
             self.log_debug(f"战斗轮询第 {polls} 次（每 {check_interval} 秒一帧），已耗时 {time.time() - (deadline - time_out):.0f} 秒。")  # debug 日志确认轮询节奏。
@@ -60,6 +62,8 @@ class BattleMixin:
             text_box = self._battle_finish_text_box()  # 获取结算文字区域框（coco 坐标区域，按当前分辨率缩放；特征缺失为 None）。
             if text_box is not None and self._esc_visible(text_box):  # 该区域命中 ESC 文字，判定正常结束。
                 confirm = self._stabilize_battle_finish_box(text_box, settle_time=settle_time)  # 等结算动画收尾后复识别确认仍在结算界面，返回统一可点击区域框。
+                if confirm is None:
+                    continue
                 self.log_info("检测到战斗胜利结算界面。")  # 记录正常结束。
                 return "success", confirm  # 返回结果与确认按钮框，由调用方决定后续动作。
             # OCR 未命中兜底：在结算右下区查找 battle_finish_statistics，命中即判胜利。
@@ -67,12 +71,16 @@ class BattleMixin:
             statistics = self.find_one("battle_finish_statistics", box="box_battle_finish_bottom_right")  # 限定在右下角结算信息区匹配统计文字特征，避免全屏误命中。
             if statistics is not None:  # OCR 未命中但 statistics 兜底命中，判定为战斗胜利。
                 confirm = self._stabilize_battle_finish_box(text_box if text_box is not None else statistics, settle_time=settle_time)  # 等结算动画收尾后复识别确认，返回统一可点击区域框。
+                if confirm is None:
+                    continue
                 self.log_info("检测到战斗胜利结算界面（statistics 兜底）。")  # 记录经兜底判定的正常结束。
                 return "success", confirm  # 返回结果与确认按钮框，由调用方决定后续动作。
             failed = self.find_one("battle_finish_failed")  # 单帧匹配战斗失败特征。
             failed_back = self.find_one("battle_finish_failed_back")  # 单帧匹配失败返回按钮特征。
             if failed is not None and failed_back is not None:  # 战斗失败。
                 failed_back = self._stabilize_battle_finish_box(failed_back, failed=True, settle_time=settle_time)  # 同样等稳定后重新定位失败返回按钮。
+                if failed_back is None:
+                    continue
                 self.log_info("检测到战斗失败结算界面。")  # 记录失败结束。
                 return "failed", failed_back  # 返回结果与返回按钮框，由调用方决定后续动作。
             if not auto_checked and self._in_battle_page():  # 结算判定都未命中且识别到暂停按钮=确已进入自动战斗界面（快速战斗无战斗界面，不会走到这里）。
@@ -170,9 +178,7 @@ class BattleMixin:
         """结算界面命中后的稳定化：等待 settle_time 秒让入场动画收尾，刷新一帧复识别确认仍在结算界面。
 
         胜利结算：复识别（OCR box_battle_finish_text 命中 ESC 或 statistics 兜底命中）
-        确认仍在结算界面后返回 box_battle_finish_text 区域框——该区域固定不随动画
-        漂移，两条胜利路径统一用它作可点击框；复识别未命中（界面已自动跳转等异常）
-        时退回原检测框，交由调用方的后续动作兜底。
+        复识别未命中时继续低频轮询，避免使用旧坐标。
         失败结算：先复核 failed 特征仍在前台，再重新定位 failed_back 返回按钮。
 
         Args:
@@ -180,17 +186,16 @@ class BattleMixin:
             failed: 是否为失败结算分支。
             settle_time: 稳定化等待秒数。
         Returns:
-            稳定后的可点击框；复识别未命中时为原框。
+            稳定后的可点击框，复识别未命中返回 None。
         """
         self.sleep(settle_time)  # 等待结算入场动画收尾（时长见 wait_battle_finish 的 settle_time 参数）。
         self.next_frame()  # 刷新一帧获取稳定后的结算画面。
         if failed:  # 失败结算：先复核 failed 特征仍在前台。
-            if self.find_one("battle_finish_failed") is None:  # 失败界面已不在。
-                return box  # 退回原检测框兜底。
-            stable = self.find_one("battle_finish_failed_back")  # 重新定位失败返回按钮。
-            return stable if stable is not None else box  # 复识别命中则采用稳定坐标，否则退回原框。
-        if not self._victory_settle_still_visible():  # 胜利结算：复识别确认仍在结算界面。
-            return box  # 界面已跳走，退回原检测框兜底。
+            if self.find_one("battle_finish_failed") is None:
+                return None
+            return self.find_one("battle_finish_failed_back")
+        if not self._victory_settle_still_visible():
+            return None
         text_box = self._battle_finish_text_box()  # 复识别通过，取统一可点击区域框。
         return text_box if text_box is not None else box  # 区域可取则返回区域框，否则退回原框。
 
