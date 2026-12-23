@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.OutpostTask import OutpostTask, _normalize_character_name
+from tests.support.offline import config
 
 
 class TestOutpostAdviseName(TaskTestCase):

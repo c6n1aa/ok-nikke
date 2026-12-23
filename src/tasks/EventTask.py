@@ -87,6 +87,7 @@ class EventTask(EventEntryMixin, EventListMixin, EventStoryMixin, EventStageMixi
 
     def run(self):  # 任务执行入口：已在活动内→就地接管（含日历外的往期活动/档案馆）；否则按日历完成状态短路或走列表。
         self.log_info("活动任务开始")  # 记录任务开始。
+        no_live_events = False
         if self._probe_event_context():  # 已在活动内：一律就地接管，先判它再判日历完成状态。
             # 顺序不能反：往期活动/档案馆页面不在日历里，先过「在架活动均已完成」的短路会让这类页面本轮什么都不做。
             # 本判据只读帧（is_screen/特征匹配），不点击、不置前，所以对「不在活动内」的正常路径没有额外代价。
@@ -100,10 +101,15 @@ class EventTask(EventEntryMixin, EventListMixin, EventStoryMixin, EventStageMixi
                 return  # 结束任务。
             # 接管只处理了当前这一页（往期活动页/日历外活动页做不了 banner 定位）：在架活动仍需回大厅按列表处理。
             self.log_info("接管后仍有待处理活动，回大厅按列表继续处理")  # 记录转列表处理原因。
-        elif self._all_live_events_done():  # 不在活动内且在架活动均已按身份完成：跳过（纯本地快照判定：不联网、不动窗口）。
-            self.log_info("今日活动均已完成，跳过")  # 记录跳过原因。
-            return  # 结束任务。
+        else:
+            events, snapshot = self._events_with_snapshot(refresh=False)
+            if self._all_live_events_done(events):
+                self.log_info("今日活动均已完成，跳过")
+                return
+            no_live_events = not events and snapshot is not None and snapshot.is_fresh()
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
+            if not no_live_events and any(self.config.get(key) for key in ("签到", "剧情", "扫荡", "挑战", "任务", "小游戏")):
+                self._report_result("活动", "执行失败")
             self.log_error("未能进入游戏大厅，中止活动任务")  # 记录中止原因。
             return  # 结束任务。
         if not self.try_step(self._process_event_list, name="活动列表处理", raise_on_fail=False):  # 列表处理整体流程以大厅为起点，用恢复协议包裹。
@@ -119,11 +125,13 @@ class EventTask(EventEntryMixin, EventListMixin, EventStoryMixin, EventStageMixi
 
     # ---- 完成状态：按活动身份判定 / 清理 ----
 
-    def _live_identities(self):  # 在架活动身份列表（纯本地快照读，用于完成判定与剪枝，不联网）。
-        return [event_identity(event.key) for event in self._pending_events(refresh=False)]  # 日历 key -> 身份段。
+    def _live_identities(self, events=None):  # 在架活动身份列表（纯本地快照读，用于完成判定与剪枝，不联网）。
+        if events is None:
+            events = self._pending_events(refresh=False)
+        return [event_identity(event.key) for event in events]
 
-    def _all_live_events_done(self):  # 在架活动是否已全部按身份完成；无活动数据时 False（不谎报完成）。
-        identities = self._live_identities()  # 在架活动身份。
+    def _all_live_events_done(self, events=None):  # 在架活动是否已全部按身份完成；无活动数据时 False（不谎报完成）。
+        identities = self._live_identities(events)
         return bool(identities) and all(self.is_done(event_done_key(identity), "day") for identity in identities)  # 全部完成才算完成。
 
     def _todo_events(self):  # 本日尚未处理的活动（在架活动里滤掉已完成身份），是列表遍历的实际目标集合。

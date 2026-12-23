@@ -403,63 +403,50 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
 
     # ---- 合并子流程（re-entrant，由 try_step 包裹）----
 
-    def _has_pending_shops(self):  # 是否存在开启且未完成的商店。
-        return any(  # 任一开启且未完成即返回 True。
-            self.config.get(name) and not self.is_done(key, period)  # 开关开启且本周期未完成。
-            for name, key, period in (  # 三家商店的 (配置键, 完成状态键, 周期)。
-                ("普通商店", "shop_general", "day"),  # 普通商店每日刷新。
-                ("竞技场商店", "shop_arena", "day"),  # 竞技场商店每日刷新。
-                ("废铁商店", "shop_recycling", "week"),  # 废铁商店每周刷新。
+    def _pending_shops(self):
+        return {
+            name: (key, period, switch, buy)
+            for name, key, period, switch, buy in (
+                ("普通商店", "shop_general", "day", None, self._do_general_shop),
+                ("竞技场商店", "shop_arena", "day", self._switch_to_arena, self._do_arena_shop),
+                ("废铁商店", "shop_recycling", "week", self._switch_to_recycling, self._do_recycling_shop),
             )
-        )
+            if self.config.get(name) and not self.is_done(key, period)
+        }
 
-    def _combined_shop_step(self):  # 合并子流程：一次进店，按 普通→竞技场→废铁 顺序连续处理开启的商店后统一退出。
-        if getattr(self, "_purchase_pending", False):
+    def _combined_shop_step(self, pending):
+        if self._purchase_pending or not pending:
             self._exit_to_lobby()
             return
-        self._enter_general_shop()  # 进入普通商店。
-        if self.config.get("普通商店") and not self.is_done("shop_general", "day"):  # 普通商店开启且本日未完成。
-            try:  # 单家失败不中断整体流程。
-                self._do_general_shop()  # 执行普通商店购买。
-                self.mark_done("shop_general", "day")  # 成功才标记本日已完成。
-            except WaitFailedException as e:  # 普通商店购买失败。
+        self._enter_general_shop()
+        for name, (key, period, switch, buy) in list(pending.items()):
+            try:
+                if switch is not None:
+                    switch()
+                buy()
+            except WaitFailedException as exc:
                 if self._purchase_pending:
-                    self._report_result("普通商店", "待核实")
+                    self._report_result(name, "待核实")
                     raise
-                self.log_warning(f"普通商店失败，跳过：{e}")  # 记录失败并继续后续商店。
-        if self.config.get("竞技场商店") and not self.is_done("shop_arena", "day"):  # 竞技场商店开启且本日未完成。
-            try:  # 单家失败不中断整体流程。
-                self._switch_to_arena()  # 切换到竞技场商店。
-                self._do_arena_shop()  # 执行竞技场购买。
-                self.mark_done("shop_arena", "day")  # 成功才标记本日已完成。
-            except WaitFailedException as e:  # 竞技场购买失败。
-                if self._purchase_pending:
-                    self._report_result("竞技场商店", "待核实")
-                    raise
-                self.log_warning(f"竞技场商店失败，跳过：{e}")  # 记录失败并继续后续商店。
-        if self.config.get("废铁商店") and not self.is_done("shop_recycling", "week"):  # 废铁商店开启且本周未完成。
-            try:  # 单家失败不中断整体流程。
-                self._switch_to_recycling()  # 切换到废铁商店。
-                self._do_recycling_shop()  # 执行废铁购买。
-                self.mark_done("shop_recycling", "week")  # 成功才标记本周已完成。
-            except WaitFailedException as e:  # 废铁购买失败。
-                if self._purchase_pending:
-                    self._report_result("废铁商店", "待核实")
-                    raise
-                self.log_warning(f"废铁商店失败，跳过：{e}")  # 记录失败并继续后续商店。
-        self._exit_to_lobby()  # 统一退出回大厅。
-
-    # ---- run 入口 ----
+                self.log_warning(f"{name}失败，跳过：{exc}")
+                continue
+            # 调试模式不写完成记录，本轮重入时仍应跳过已成功处理的店铺。
+            del pending[name]
+            self.mark_done(key, period)
+        self._exit_to_lobby()
 
     def run(self):  # 任务执行入口，一次进店连续处理开启的商店。
         self.log_info("商店任务开始。")  # 记录任务开始。
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
+            if self._pending_shops():
+                self._report_result("商店", "执行失败")
             self.log_error("未能进入游戏大厅，中止商店任务。")  # 记录失败原因。
             return  # 结束本次执行。
-        if not self._has_pending_shops():  # 没有开启且未完成的商店。
+        pending = self._pending_shops()
+        if not pending:  # 没有开启且未完成的商店。
             self.log_info("开启的商店均已完成，跳过。")  # 记录跳过。
             return  # 结束本次执行。
         self._purchase_pending = False
-        success = self.try_step(self._combined_shop_step, name="商店", raise_on_fail=False)  # 合并子流程：进店→连续切换→统一退出，失败不中断。
+        success = self.try_step(lambda: self._combined_shop_step(pending), name="商店", raise_on_fail=False)  # 合并子流程：进店→连续切换→统一退出，失败不中断。
         if not self._purchase_pending:
-            self._report_result("商店", "已完成" if success and not self._has_pending_shops() else "执行失败")  # 记录任务完成。
+            self._report_result("商店", "已完成" if success and not pending else "执行失败")  # 记录任务完成。

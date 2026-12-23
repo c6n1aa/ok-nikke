@@ -36,6 +36,12 @@ class DoneStateMixin:
         self.info_set(label, result)
         self.log_info(f"{label} · {result}")
 
+    def _resolve_issue(self, label: str):
+        """仅移除本轮已确认恢复的同名事项。"""
+        issues = _daily_issues.get()
+        if issues is not None:
+            issues.pop(label, None)
+
     def _now_game(self) -> datetime.datetime:
         """当前官方时区（UTC+9）时间。"""
         return datetime.datetime.now(GAME_TZ)

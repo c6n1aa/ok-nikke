@@ -5,9 +5,9 @@ from unittest.mock import patch
 from ok.feature.Box import Box
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.ShopTask import ShopTask
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -42,6 +42,15 @@ class TestShopTask(TaskTestCase):
         self.assertTrue(self.task.default_config["普通商店"])
         self.assertFalse(self.task.default_config["竞技场商店"])
         self.assertFalse(self.task.default_config["废铁商店"])
+
+    def test_lobby_failure_reported_to_daily(self):
+        with self.task._collect_issues() as issues, \
+                patch.object(self.task, "ensure_screen", return_value=False) as lobby, \
+                patch.object(self.task, "_enter_general_shop") as enter:
+            self.task.run()
+        lobby.assert_called_once_with("lobby", raise_on_fail=False)
+        enter.assert_not_called()
+        self.assertEqual({"商店": "执行失败"}, issues)
 
     def test_general_shop_skips_when_free_disabled(self):
         # box_shop_general_free 区域灰白（无免费刷新机会）：不点刷新按钮、不购买。
@@ -117,6 +126,35 @@ class TestShopTask(TaskTestCase):
         click_patch = patch.object(self.task, "click_box")
         return wait_patch, find_patch, click_patch
 
+    def test_shop_status_does_not_depend_on_debug_persistence(self):
+        self.task.config["竞技场商店"] = True
+        with patch.object(self.task, "_in_debug", return_value=True), \
+                patch.object(self.task, "ensure_screen", return_value=True) as lobby, \
+                patch.object(self.task, "_enter_general_shop"), patch.object(self.task, "_exit_to_lobby"), \
+                patch.object(self.task, "_do_general_shop") as general, patch.object(self.task, "_switch_to_arena"), \
+                patch.object(self.task, "_do_arena_shop") as arena, patch.object(self.task, "_report_result") as report:
+            self.task.run()
+            lobby.assert_called_once_with("lobby", raise_on_fail=False)
+            report.assert_called_once_with("商店", "已完成")
+            self.assertFalse(self.task.is_done("shop_general"))
+            from ok.task.exceptions import WaitFailedException
+            arena.side_effect = WaitFailedException("未进入竞技场商店")
+            self.task.run()
+            report.assert_called_with("商店", "执行失败")
+            self.assertEqual(2, general.call_count)
+
+    def test_debug_recovery_never_repeats_completed_purchase(self):
+        from ok.task.exceptions import WaitFailedException
+        with patch.object(self.task, "_in_debug", return_value=True), \
+                patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_enter_general_shop"), patch.object(self.task, "_do_general_shop") as buy, \
+                patch.object(self.task, "_exit_to_lobby", side_effect=[WaitFailedException("断线"), None]), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True), patch.object(self.task, "sleep"), \
+                patch.object(self.task, "save_failure_screenshot"), patch.object(self.task, "_report_result") as report:
+            self.task.run()
+        buy.assert_called_once()
+        report.assert_called_once_with("商店", "已完成")
+
     def test_purchase_result_requires_positive_evidence(self):
         with patch.object(self.task, "_hit_no_currency", return_value=False), \
                 patch.object(self.task, "find_one", return_value=None), \
@@ -135,7 +173,7 @@ class TestShopTask(TaskTestCase):
                 patch.object(self.task, "_exit_to_lobby"), patch.object(self.task, "_enter_general_shop") as enter:
             with self.assertRaises(WaitFailedException):
                 self.task._buy_cell("shop_buy_confirm", row=1, col=1)
-            self.task._combined_shop_step()
+            self.task._combined_shop_step(self.task._pending_shops())
         confirm.assert_called_once()
         enter.assert_not_called()
 

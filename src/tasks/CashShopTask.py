@@ -1,11 +1,16 @@
 import re  # 正则模块，用于 OCR 文字的部分匹配。
+from typing import Literal
 
+from ok.feature.Box import Box
 from ok.task.exceptions import WaitFailedException  # 框架等待失败异常，子流程断言失败时抛出由 try_step 捕获。
 
 from src.tasks.NikkeBaseTask import NikkeBaseTask  # 项目基类，所有任务统一继承它。
 
 
 class CashShopTask(NikkeBaseTask):  # 付费商店免费礼包领取任务，继承项目基类。
+
+    _STEPUP_TAB = re.compile(r"STEP\s*UP", re.IGNORECASE)
+    _STEPUP_LABEL = "STEP UP 免费礼包"
 
     done_keys = {  # 完成状态：STEP UP/每日免费礼包（日常刷新），每周（周常刷新），每月（月度刷新）。
         "cash_shop_stepup": "day",  # STEP UP 免费礼包日常完成状态。
@@ -25,6 +30,8 @@ class CashShopTask(NikkeBaseTask):  # 付费商店免费礼包领取任务，继
         super().__init__(*args, **kwargs)  # 必须先调用父类初始化。
         self.name = "付费商店"  # 任务显示名称。
         self.description = "自动领取付费商店中STEP UP/每日/每周/每月的免费礼包。"  # 任务说明。
+        self._pack_issues: dict[str, Literal["执行失败", "待核实"]] = {}
+        self._submitted_packs: set[str] = set()
 
     def _enter_cash_shop(self):  # 从大厅进入付费商店。
         self.transition("cash_shop", click_feature="cash_shop", time_out=10, wait_confirm=10, after_sleep=1)  # 点击大厅付费商店入口并确认已进入。
@@ -44,36 +51,105 @@ class CashShopTask(NikkeBaseTask):  # 付费商店免费礼包领取任务，继
         self.wait_click_feature(feature_name, box=nav_box, time_out=10, raise_if_not_found=True, after_sleep=1)  # 在导航栏内查找并点击目标导航项。
         self.assert_screen(screen_name, time_out=10)  # 断言已进入目标页，超时抛带界面上下文的异常。
 
+    def _click_free_pack(self, label, box, verify):
+        self._submitted_packs.add(label)
+        self._pack_issues[label] = "待核实"
+        self.click_box(box, after_sleep=1)
+        if not self.dismiss_all_popups(time_out=10):
+            raise WaitFailedException(f"{label}领取后未能确认弹窗关闭")
+        if not verify():
+            self.log_warning(f"{label}领取后未确认售罄。")
+            return False
+        self._pack_issues.pop(label)
+        self.log_info(f"已领取{label}。")
+        return True
+
+    def _active_tab(self, tab_bar, pattern):
+        matches = self.ocr(box=tab_bar, match=pattern)
+        return len(matches) == 1 and self.is_feature_enabled(matches[0], colorfulness_thresh=0.6)
+
+    def _stepup_state(self, tab_bar, price):
+        """同一帧核对选中页签、第一行余量、免费价格和售罄标签。"""
+        if not self.is_screen("cash_shop_limited_time_page") or not self._active_tab(tab_bar, self._STEPUP_TAB):
+            return None, None
+        scale = self._ref_scale()
+        if scale <= 0:
+            return None, None
+        # 2560×1440 的原始标注帧中，余量在价格上方，售罄标记在同一卡片中央。
+        above = round(120 * scale)
+        region = Box(price.x, price.y - above, price.width, price.height + above)
+        texts = self._ocr_region_upscaled(region)
+        amounts = [t for t in texts if t.y + t.height / 2 >= price.y]
+        if len(amounts) != 1 or amounts[0].confidence < 0.9:
+            return None, None
+        target = amounts[0]
+        if not re.fullmatch(r"免费|免費|無料|Free", target.name, re.IGNORECASE):
+            return None, None
+        counts = "".join(t.name for t in texts if t.y + t.height / 2 < price.y and t.confidence >= 0.9)
+        remaining = re.findall(r"(\d+)\s*/\s*(\d+)", counts)
+        marker = Box(price.x - 290 * scale, price.y - 66 * scale, 227 * scale, 129 * scale)
+        sold = self.find_one("cash_shop_free_package_sold_out", box=marker) is not None
+        if remaining == [("0", "1")] and sold:
+            return "sold", None
+        if remaining == [("1", "1")] and not sold and self.is_feature_enabled(target, colorfulness_thresh=0.3):
+            return "free", target
+        return None, None
+
     def _do_stepup_pack(self):  # STEP UP 免费礼包：限时礼包页 → STEP UP 页签 → 免费按钮。
         self._switch_nav("cash_shop_limited_time_page", "cash_shop_nav_limited_time_package")  # 切到限时礼包页（已在则跳过点击）。
         tab_bar = self.get_box_by_name("box_cash_shop_tab_bars")  # 获取页签栏标注区域。
-        self.wait_click_ocr(box=tab_bar, match=re.compile(r"STEP\s+UP", re.IGNORECASE), time_out=10, raise_if_not_found=True, after_sleep=1)  # OCR 识别并点击 STEP UP 页签。
-        free_box = self.wait_ocr(box=self.get_box_by_name("box_cash_shop_stepup_free"), match=re.compile("免费", re.IGNORECASE), time_out=3, raise_if_not_found=False)  # 等待在免费购买按钮区域 OCR 识别“免费”。
-        if free_box:  # 识别到免费按钮。
-            self.click_box(free_box[0], after_sleep=1)  # 点击免费按钮购买礼包。
-            self.dismiss_all_popups(time_out=10)  # 处理购买后出现的遮罩层（默认等待弹窗出现）。
-            self.log_info("已领取 STEP UP 免费礼包。")  # 记录领取成功。
-        else:  # 未识别到免费按钮（已领取或不可用）。
-            self.log_info("STEP UP 免费礼包已领取，跳过。")  # 记录跳过原因。
+        self.wait_click_ocr(box=tab_bar, match=self._STEPUP_TAB, time_out=10, raise_if_not_found=True, after_sleep=1)
+        price = self.get_box_by_name("box_cash_shop_stepup_free")
+        target = None
+
+        def probe():
+            nonlocal target
+            state, target = self._stepup_state(tab_bar, price)
+            return state
+
+        def verify():
+            return self._wait_outcome(lambda: "sold" if probe() == "sold" else None, time_out=5, stable=0.4)
+
+        state = self._wait_outcome(probe, time_out=3, stable=0.4)
+        if state == "free" and target is not None:
+            if not self._click_free_pack(self._STEPUP_LABEL, target, verify):
+                return
+        elif state == "sold":
+            self.log_info("STEP UP 免费礼包已售罄，跳过。")
+        else:
+            self._pack_issues[self._STEPUP_LABEL] = "待核实"
+            self.log_warning("未确认 STEP UP 免费礼包状态，跳过。")
+            return
         self.mark_done("cash_shop_stepup", "day")  # 标记 STEP UP 本日已完成。
+
+    def _ordinary_sold(self):
+        return (self.wait_feature("cash_shop_free_package_sold_out", time_out=5, raise_if_not_found=False) is not None
+                and self.is_screen("cash_shop_ordinary_page"))
 
     def _do_ordinary_packs(self):  # 每日/每周/每月免费礼包：普通礼包页 → 逐页签领取。
         self._switch_nav("cash_shop_ordinary_page", "cash_shop_nav_ordinary_package")  # 切到普通礼包页（已在则跳过点击）。
         tab_bar = self.get_box_by_name("box_cash_shop_tab_bars")  # 获取页签栏标注区域。
         for keyword, done_key, period in self._ORDINARY_TABS:  # 依次处理每日/每周/每月页签。
-            if self.is_done(done_key, period):  # 本周期已完成则跳过。
-                continue  # 处理下一个页签。
-            tab = self.wait_click_ocr(box=tab_bar, match=re.compile(keyword, re.IGNORECASE), time_out=10, raise_if_not_found=False, after_sleep=1)  # OCR 识别并点击当前页签。
+            label = f"{keyword}免费礼包"
+            if label in self._submitted_packs or self.is_done(done_key, period):
+                continue
+            pattern = re.compile(keyword, re.IGNORECASE)
+            tab = self.wait_click_ocr(box=tab_bar, match=pattern, time_out=10, raise_if_not_found=False, after_sleep=1)
             if tab is None:  # 当前页签不存在。
+                self._pack_issues.setdefault(label, "执行失败")
                 self.log_warning(f"未找到{keyword}页签，跳过。")  # 记录跳过原因。
                 continue  # 处理下一个页签。
             sold_out = self.wait_feature("cash_shop_free_package_sold_out", time_out=5, raise_if_not_found=False)  # 判断免费礼包是否售罄。
             if sold_out is None:  # 未售罄，可购买。
                 buy_box = self.get_box_by_name("cash_shop_free_package_sold_out")  # 获取售罄标签标注区域作为购买按钮位置。
-                self.click_box(buy_box, after_sleep=1)  # 点击购买免费礼包。
-                self.dismiss_all_popups(time_out=10)  # 处理购买后出现的遮罩层（默认等待弹窗出现）。
-                self.log_info(f"已领取{keyword}免费礼包。")  # 记录领取成功。
+                try:
+                    if not self._click_free_pack(label, buy_box, self._ordinary_sold):
+                        return  # 未确认落点时不能在同一位置继续领取。
+                except WaitFailedException as exc:
+                    self.log_warning(f"{label}领取待核实（当前界面 {self.current_screen()}）：{exc}")
+                    return
             else:  # 已售罄。
+                self._pack_issues.pop(label, None)
                 self.log_info(f"{keyword}免费礼包已售罄，跳过。")  # 记录跳过原因。
             self.mark_done(done_key, period)  # 标记当前页签本周期已完成。
 
@@ -86,28 +162,47 @@ class CashShopTask(NikkeBaseTask):  # 付费商店免费礼包领取任务，继
         )
 
     def _combined_step(self):  # 合并子流程：一次进店→清消费限制弹窗→STEP UP→普通礼包→统一退出。
+        stepup = self._STEPUP_LABEL not in self._submitted_packs and not self.is_done("cash_shop_stepup", "day")
+        ordinary = any(f"{tab}免费礼包" not in self._submitted_packs and not self.is_done(key, period)
+                       for tab, key, period in self._ORDINARY_TABS)
+        if not stepup and not ordinary:
+            return  # 恢复时已在大厅，所有礼包都已提交或完成。
         self._enter_cash_shop()  # 进入付费商店。
         self._dismiss_spending_limit()  # 关掉进店时可能弹出的消费限制弹窗，否则后续点击被遮罩吞掉。
-        if not self.is_done("cash_shop_stepup", "day"):  # STEP UP 本日未完成才处理。
+        # 重入时重新检查未执行的项目，保留已点击但结果未核实的记录。
+        self._pack_issues = {k: v for k, v in self._pack_issues.items() if k in self._submitted_packs}
+        if stepup:
             try:  # 单流程失败不中断整体。
                 self._do_stepup_pack()  # 领取 STEP UP 免费礼包。
             except WaitFailedException as e:  # STEP UP 领取失败。
+                if self._STEPUP_LABEL in self._submitted_packs:
+                    raise  # 交由外层恢复，避免在遮罩上切页。
+                self._pack_issues.setdefault(self._STEPUP_LABEL, "执行失败")
                 self.log_warning(f"STEP UP 免费礼包领取失败，跳过（当前界面 {self.current_screen()}）：{e}")  # 记录失败现场并继续后续礼包。
-        try:  # 普通礼包失败不中断整体。
-            self._do_ordinary_packs()  # 领取每日/每周/每月免费礼包。
-        except WaitFailedException as e:  # 普通礼包领取失败。
-            self.log_warning(f"每日/每周/每月免费礼包领取失败，跳过（当前界面 {self.current_screen()}）：{e}")  # 记录失败现场并继续。
+        if ordinary:
+            try:
+                self._do_ordinary_packs()
+            except WaitFailedException as e:
+                self._pack_issues["普通免费礼包"] = "执行失败"
+                self.log_warning(f"每日/每周/每月免费礼包领取失败，跳过（当前界面 {self.current_screen()}）：{e}")
         self._exit_to_lobby()  # 统一退出回大厅。
 
     # ---- run 入口 ----
 
     def run(self):  # 任务执行入口，一次进店连续领取全部免费礼包。
+        self._pack_issues.clear()
+        self._submitted_packs.clear()
         self.log_info("付费商店任务开始。")  # 记录任务开始。
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
-            self.log_error("未能进入游戏大厅，中止付费商店任务。")  # 记录失败原因。
+            if self._has_pending_packs():
+                self._report_result("付费商店", "执行失败")
+                self.log_error("未能进入游戏大厅，中止付费商店任务。")
             return  # 结束本次执行。
         if not self._has_pending_packs():  # 全部免费礼包本周期已完成。
             self.log_info("付费商店免费礼包均已完成，跳过。")  # 记录跳过。
             return  # 结束本次执行。
-        self.try_step(self._combined_step, name="付费商店", raise_on_fail=False)  # 合并子流程：进店→STEP UP→普通礼包→统一退出，失败不中断。
-        self.log_info("付费商店任务完成。")  # 记录任务完成。
+        success = self.try_step(self._combined_step, name="付费商店", raise_on_fail=False)
+        for label, result in self._pack_issues.items():
+            self._report_result(label, result)
+        if success and not self._pack_issues:
+            self.log_info("付费商店任务完成。")

@@ -9,8 +9,8 @@ import numpy as np
 from ok.feature.Box import Box
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.HarvestTask import HarvestTask
+from tests.support.offline import config
 
 W, H = 256, 144          # 合成帧尺寸（模板匹配用 ref_width/ref_height 对齐该尺寸，缩放比=1）
 BG = (200, 100, 50)      # 蓝色背景 BGR

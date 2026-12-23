@@ -30,9 +30,10 @@ class EventClaimMixin:
                    name="claim_all_button")  # 命名便于日志/调试识别。
 
     def _close_claim_overlay(self, time_out=5):  # 清理领奖遮罩（签到印章/任务弹窗共用，遮罩非必现，超时未出现不报错）。
-        self.close_overlay(keywords=(self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN,
-                                     self._CLICK_TO_PROCEED_PATTERN),
-                           time_out=time_out, require_click=False)  # 遮罩非必现：没弹遮罩不算失败，避免把一次未领到奖励判成整条子流程失败。
+        return self.close_overlay(
+            keywords=(self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN, self._CLICK_TO_PROCEED_PATTERN),
+            time_out=time_out, require_click=False,
+        )
 
     def _claim_all_claimable(self):  # 当前帧「全部领取」是否重新可领（文字在且底色彩色）；遮罩盖住/过渡灰白均视为未就绪。
         claim = self._find_claim_all()  # 弹窗底部「全部领取」文字框。

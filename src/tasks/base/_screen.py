@@ -1,4 +1,5 @@
 import time
+import weakref
 from typing import Any  # 帧级缓存按 key 约定存放异构值（特征命中 / 区域 OCR 结果），取用侧各自解释。
 
 from ok.feature.Box import (  # 检测框对象与按名过滤工具（find_boxes_by_name 用于复刻 ocr(match=...) 的过滤语义）。
@@ -15,7 +16,7 @@ class ScreenMixin:
 
     界面统一注册进 `self.screens`（判定描述含 features/keywords/ocr_box 等扩展字段），
     判定结果按帧缓存——同一帧内重复的模板匹配/区域 OCR 只真正执行一次；新帧覆盖旧帧
-    （`next_frame` 清缓存），无陈旧风险。
+    （显式取帧时清空，执行器内部换帧时按对象身份失效）。
     """
 
     def _wait_outcome(self, probe, *, time_out, interval=0.25, stable=0.0, immediate=(), pre_action=None):
@@ -53,13 +54,23 @@ class ScreenMixin:
         return frame
 
     def _cache_get(self, key) -> Any:
-        entry = self._screen_cache.get(key)  # 条目结构 (帧对象, 结果)。
-        if entry is not None and entry[0] is self.frame:  # 帧对象同一性成立才视为命中。
-            return entry[1]
-        return _CACHE_MISS
+        if not self._screen_cache:
+            return _CACHE_MISS
+        frame = self.frame
+        if frame is None or self._cache_frame() is not frame:
+            self._screen_cache.clear()
+            return _CACHE_MISS
+        return self._screen_cache.get(key, _CACHE_MISS)
 
     def _cache_put(self, key, value):
-        self._screen_cache[key] = (self.frame, value)  # 记录结果所属的帧。
+        frame = self.frame
+        if frame is None:
+            self._screen_cache.clear()
+            return
+        if not self._screen_cache or self._cache_frame() is not frame:
+            self._screen_cache.clear()
+            self._cache_frame = weakref.ref(frame)  # 空闲任务不持有执行器已释放的画面。
+        self._screen_cache[key] = value
 
     def _find_feature_cached(self, name):
         """带帧级缓存的 find_one：同一帧内同名特征只真正匹配一次。"""

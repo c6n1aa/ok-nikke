@@ -23,6 +23,8 @@ ok-nikke/
 
 ## 发布相关文件
 
+提交 PR 时，`.github/workflows/check.yml` 以只读权限检查依赖、静态分析、标注引用、活动解析、更新与发布说明。PR 和版本标签共用 `.github/actions/check`，校验 `uv.lock` 与交付依赖行，按锁定版本分别执行 Ruff 和 Pyright。只有推送 `v*` 标签才运行完整测试与发布流程。
+
 - `.github/workflows/build.yml`：监听 `v*` tag，按顺序执行——装 runner 依赖 → 静态检查（`ruff check .` + `pyright`）→ 逐文件跑测试（`run_tests.ps1`，该步骤 20 分钟超时）→ 下载 python-build-standalone 到 `python/` → 下载 MinGit 到 `git/` → 往包内解释器装 `requirements.txt`（`--no-deps`）→ 写 `version.txt` 与默认 `configs/update.json` → 编入口 exe（先进 VS DevShell，`vswhere.exe` 缺失即中断；`launcher/build.py` 优先 MinGW、MSVC 兜底，链接后校验 UAC manifest）→ 生成 Release 正文（`.github/scripts/release_notes.py`）→ 同步 CNB 镜像（断言 tag 存在，并把生成的正文写成镜像里的 `changelog/<tag>.md`）→ 打单个便携 zip → 创建 GitHub Release。不使用 NSIS 安装器。
 - `deploy.txt`：同步到 CNB 国内镜像仓库的文件清单（`src`、`main.py`、`update.py`、`launcher`、`assets` 等）。镜像仓库与 GitHub 同 tag，供 CN 用户应用内更新。
 - `launcher/`：入口 shim 源码（`launcher.c` / `launcher.manifest` / `launcher.rc`）与构建脚本 `build.py`（MinGW 或 MSVC 自动探测）。改图标/提权行为后需重新发版——**入口 exe 与 `python/`、`git/` 都无法通过 git 更新**。
@@ -57,9 +59,9 @@ GitHub Release 的正文不再写死：CI 在创建 Release 前用 `.github/scri
 
 应用内更新完全由 `update.py` 完成（git tag 语义，支持升级与降级）：
 
-1. 应用内「检查更新」= `update.py --list-tags` 列出远端 tag；「更新/降级」= `update.py --target <tag> --wait-pid <本进程>`。
-2. `update.py` 等旧进程退出 → `git init`/seed（首次）→ `git fetch --depth=1 origin tag <tag>` → 依赖指纹变化时先 pip 再 `checkout -f` → 写 `version.txt`。
-3. 任一步失败都以旧版本拉起应用，绝不留下起不来的包；日志见包内 `logs/update.log`。
+1. 「检查更新」调用 `update.py --list-tags`。成功返回 JSON 列表，失败会提示原因。源码目录仍可查询版本和手动下载。`--dry-run` 只输出离线计划。
+2. 应用在退出前检查便携包，`update.py --target <tag> --wait-pid <本进程>` 在写入前复核。首次更新检查版本、入口、内置 Python 与 Git 等文件，后续还检查更新仓库的身份及工作区状态。发现开发目录、外部工作树或本地修改时，请保留原目录，另行解压完整便携包。
+3. 通过检查后等待旧进程退出，首次更新建立 Git 基线，再拉取目标标签。依赖指纹变化时先安装依赖，随后执行 `git checkout --no-overwrite-ignore <tag>` 并写入 `version.txt`。更新日志见 `logs/update.log`。
 4. **只对正式版提示**：含 `-` 的预发布（如 `v0.2.0-beta.1`）不亮导航徽标、不进版本下拉（判定见 `src/update_config.py` 的 `is_prerelease`，与 `update.py` 的 `version_key` 同源）；需要试预发布的用户到 Release 页手动下载。版本下拉只列最近 5 个正式版（`update_config.selectable_versions` / `MAX_VERSION_OPTIONS`），排除当前版本，选中更旧的版本按钮变「降级」。
 5. **更新说明**：更新/降级后「关于」页的「更新成功 vX → vY」卡片正文 = 包内 `changelog/<tag>.md`（`src/update_config.py` 只取其中「更新日志」一节并转成纯文本），**纯本地读取、不联网**。更新完成后目标 tag 的代码就在本地，所以离线可用；这份文件由 `deploy` 在打 tag 前自动生成并随 tag 提交（见上节），GitHub tag 树与 CNB 镜像都能拿到（镜像没有 Release，CI 在同步镜像时也会补写一份同名文件）。该 tag 没有这份文件时正文留空，卡片收起不显示——手工 `git tag` 发版（不走 `deploy`）就会出现这种情况。
 

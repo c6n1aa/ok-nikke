@@ -21,6 +21,7 @@ _MAX_FREE_RECRUIT_TIMES = 5
 class RecruitTask(NikkeBaseTask):  # 招募任务：活动免费招募/友情点招募/折扣普通招募。
 
     done_keys = {"recruit": "day"}  # 完成状态：日常刷新。
+    _free_recruit_count = 0
 
     def __init__(self, *args, **kwargs):  # 初始化任务元数据与配置。
         super().__init__(*args, **kwargs)  # 必须先调用父类初始化。
@@ -38,41 +39,58 @@ class RecruitTask(NikkeBaseTask):  # 招募任务：活动免费招募/友情点
         })
 
     def run(self):  # 任务执行入口：就位大厅→进入招募界面→按配置执行各招募→返回大厅标记完成。
-        self.log_info("招募任务开始。")  # 记录任务开始。
+        self.log_info("招募任务开始。")
+        self._pending_recruit = ""
+        self._free_recruit_count = 0
+        steps = {
+            "友情点招募": self._do_social_point_recruit,
+            "折扣普通招募": self._do_ordinary_recruit,
+            "活动免费招募": self._do_free_recruit,
+        }
+        enabled = any(self.config.get(key) for key in steps)
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
+            if enabled and not self.is_done("recruit", "day"):
+                self._report_result("招募", "执行失败")
             self.log_error("未能进入游戏大厅，中止招募任务。")  # 记录失败原因。
             return  # 结束本次执行。
         if self.is_done("recruit", "day"):  # 本周期内已完成则直接跳过。
             self.log_info("今日招募已完成，跳过。")  # 记录跳过原因。
             return  # 结束本次执行。
-        if not self.try_step(self._do_recruit, name="招募", raise_on_fail=False):  # 招募整体流程：进入→各子招募→返回大厅，失败不标记完成。
+        success = self.try_step(lambda: self._do_recruit(steps), name="招募", raise_on_fail=False)
+        if self._pending_recruit:
+            self.log_warning(f"{self._pending_recruit}已尝试提交，结果未确认，请核实后再运行。")
+            self._report_result("招募", "待核实")
+            return
+        if not success:
+            if not enabled:
+                self._resolve_issue("招募")
             self.log_warning("招募流程多次失败，跳过。")  # 记录失败原因。
             return  # 结束本次执行。
         self.mark_done("recruit", "day")  # 记录本周期已完成。
         self.log_info("招募任务完成。")  # 记录任务完成。
 
-    def _do_recruit(self):  # 招募整体流程（re-entrant，由 try_step 包裹）：进入招募界面→按配置执行各子招募→返回大厅。
+    def _do_recruit(self, steps):
+        # 恢复成功后已在大厅，提交结果未知或只剩回厅时无需再次进入。
+        if self._pending_recruit or not steps:
+            return
         self.transition("recruit_page", click_feature="gacha", wait_confirm=10, after_sleep=1)  # 点大厅抽卡入口并确认进入招募界面。
-        if self.config.get("友情点招募"):  # 启用友情点招募才执行。
-            self._do_social_point_recruit()  # 友情点招募：翻页找入口→单抽→跳过动画→点确认。
-        if self.config.get("折扣普通招募"):  # 启用折扣普通招募才执行。
-            self._do_ordinary_recruit()  # 折扣普通招募：翻页找入口→确认→跳过动画→点确认。
-        if self.config.get("活动免费招募"):  # 启用活动免费招募才执行。
-            self._do_free_recruit()  # 活动免费招募：翻页找「免费」入口→跳过动画→点确认（放在最后：翻页会改变页签位置）。
+        for label, action in list(steps.items()):
+            if self.config.get(label):
+                action()
+            del steps[label]
         self.wait_click_feature("lobby", time_out=10, raise_if_not_found=True, after_sleep=1)  # 点底部导航大厅按钮返回大厅。
         if not self.wait_for_lobby(time_out=10, raise_if_not_found=False):  # 等待确认回到大厅。
             raise WaitFailedException("招募后未能返回大厅")  # 抛异常由 try_step 恢复重试。
 
     def _do_free_recruit(self):  # 活动免费招募：循环翻页找入口→跳过动画→等待结果确认（与友情点招募一致），直到没有更多免费入口。
-        for index in range(1, _MAX_FREE_RECRUIT_TIMES + 1):  # 活动可能有多个免费入口，逐个领取并限制次数。
+        for index in range(self._free_recruit_count + 1, _MAX_FREE_RECRUIT_TIMES + 1):
             target = self._find_free_recruit_entry()  # 翻页查找带「免费」字样的活动入口。
             if target is None:  # 没有更多免费入口（未开放或今日次数已用完）。
                 self.log_info("未找到活动免费招募入口，结束活动免费招募。")  # 记录结束原因。
                 return  # 结束本子招募。
             self.log_info(f"活动免费招募第 {index}/{_MAX_FREE_RECRUIT_TIMES} 次。")  # 记录本次是第几个免费入口。
-            self.click_box(target, after_sleep=3)  # 点击免费入口开始招募。
-            self.wait_click_feature("recruit_skip", time_out=15, raise_if_not_found=True, after_sleep=1)  # 等待并点击跳过按钮跳过招募动画。
-            self._click_recruit_result()  # 等待结果面板「确认」按钮并点击关闭。
+            self._submit_recruit("活动免费招募", target, after_sleep=3)
+            self._free_recruit_count = index
         self.log_info(f"活动免费招募已达上限 {_MAX_FREE_RECRUIT_TIMES} 次，结束。")  # 记录达到次数上限。
 
     def _find_free_recruit_entry(self):  # 在当前招募页签的免费文字区域 OCR 查找「免费」，找不到则点击下一页直到翻遍所有页签。
@@ -104,18 +122,25 @@ class RecruitTask(NikkeBaseTask):  # 招募任务：活动免费招募/友情点
         target = self._find_recruit_entry("recruit_social_point_single")  # 翻页查找友情点单抽入口。
         if target is None:  # 未找到入口。
             raise WaitFailedException("未找到友情点招募入口")  # 抛异常由 try_step 恢复。
-        self.click_box(target, after_sleep=3)  # 点击友情点单抽入口开始招募。
-        self.wait_click_feature("recruit_skip", time_out=15, raise_if_not_found=True, after_sleep=1)  # 等待并点击跳过按钮跳过招募动画。
-        self._click_recruit_result()  # 等待结果面板「确认」按钮并点击关闭。
+        self._submit_recruit("友情点招募", target, after_sleep=3)
 
     def _do_ordinary_recruit(self):  # 折扣普通招募：找入口→确认→跳过动画→等待结果确认。
         target = self._find_recruit_entry("recruit_ordinary_150")  # 翻页查找折扣普通招募入口。
         if target is None:  # 未找到入口。
             raise WaitFailedException("未找到折扣普通招募入口")  # 抛异常由 try_step 恢复。
         self.click_box(target, after_sleep=3)  # 点击折扣普通招募入口弹出确认弹窗。
-        self.wait_click_feature("recruit_ordinary_confirm", time_out=10, raise_if_not_found=True, after_sleep=1)  # 等待并点击确认按钮开始招募。
-        self.wait_click_feature("recruit_skip", time_out=15, raise_if_not_found=True, after_sleep=1)  # 等待并点击跳过按钮跳过招募动画。
-        self._click_recruit_result()  # 等待结果面板「确认」按钮并点击关闭。
+        confirm = self.wait_feature("recruit_ordinary_confirm", time_out=10, raise_if_not_found=True)
+        if not confirm:
+            raise WaitFailedException("未找到折扣普通招募确认按钮")
+        self._submit_recruit("折扣普通招募", confirm, after_sleep=1)
+
+    def _submit_recruit(self, label, target, after_sleep):
+        # 点击可能已生效但等待结果超时，只有确认结果后才能解除保护。
+        self._pending_recruit = label
+        self.click_box(target, after_sleep=after_sleep)
+        self.wait_click_feature("recruit_skip", time_out=15, raise_if_not_found=True, after_sleep=1)
+        self._click_recruit_result()
+        self._pending_recruit = ""
 
     def _click_recruit_result(self, time_out=15, interval=0.5):  # 等待招募结果「确认」按钮并点击：0.5秒间隔 OCR，出金/new 遮挡时点击结果区一次再识别。
         try:  # 区域特征可能尚未标注进 coco。

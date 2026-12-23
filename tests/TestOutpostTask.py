@@ -13,7 +13,6 @@ from ok.feature.Box import Box
 from ok.task.exceptions import WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.screens import _keyword
 from src.tasks.OutpostTask import (
     _ADVISE_MAX_SWITCH,
@@ -25,6 +24,7 @@ from src.tasks.OutpostTask import (
     _normalize_character_name,
 )
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -154,7 +154,7 @@ class TestOutpostTaskMeta(_DebugOffTestCase):
 
     def _make_temp_advise_db(self, names):
         """建临时咨询库：按给定角色名写入 en 语言占位条目（答案固定为 提问/好/坏），返回库路径。"""
-        temp_dir = tempfile.mkdtemp()
+        temp_dir = tempfile.mkdtemp(prefix='advise#%20-')  # 只读 URI 必须保留路径中的特殊字符。
         self.addCleanup(shutil.rmtree, temp_dir, ignore_errors=True)
         db_path = os.path.join(temp_dir, 'advise.db')
         con = sqlite3.connect(db_path)
@@ -175,6 +175,7 @@ class TestOutpostTaskMeta(_DebugOffTestCase):
                 patch.object(self.task, "log_warning") as warn_mock:
             self.assertEqual([], self.task._query_advise_rows("E.H."))
         warn_mock.assert_called_once()
+        self.assertIn("命中多个角色", warn_mock.call_args.args[0])
 
     def test_query_advise_rows_matches_by_normalized_key(self):
         # 唯一归一匹配时用库内原名等值查询：OCR 读数带的标点/大小写差异不影响命中。

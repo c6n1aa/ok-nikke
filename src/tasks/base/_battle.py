@@ -54,10 +54,11 @@ class BattleMixin:
             self.next_frame()  # 刷新一帧，避免使用旧帧。
             polls += 1  # 轮询次数加一。
             self.log_debug(f"战斗轮询第 {polls} 次（每 {check_interval} 秒一帧），已耗时 {time.time() - (deadline - time_out):.0f} 秒。")  # debug 日志确认轮询节奏。
-            if self._hit_interrupt() is not None:  # 先查中断哨兵：断线/维护/登录过期弹窗会让后续匹配全部落空，快速失败优于空转等满超时。
-                self.save_failure_screenshot("interrupt")  # 保存中断现场截图便于排查。
-                self.log_warning("检测到致命中断弹窗，中止长等待。")  # 记录中断原因。
-                raise InterruptedByDialogException("long wait interrupted by dialog")  # 由 try_step 按等待失败恢复。
+            interrupt = self._hit_interrupt()
+            if interrupt is not None:
+                self.save_failure_screenshot("interrupt")
+                reason = "战斗资讯同步失败" if interrupt == "battle_sync_error" else "检测到战斗中断弹窗"
+                raise InterruptedByDialogException(reason)
             # 胜利判定主路径：对 box_battle_finish_text 区域 OCR 识别 ESC 确认文字。
             text_box = self._battle_finish_text_box()  # 获取结算文字区域框（coco 坐标区域，按当前分辨率缩放；特征缺失为 None）。
             if text_box is not None and self._esc_visible(text_box):  # 该区域命中 ESC 文字，判定正常结束。
@@ -199,18 +200,26 @@ class BattleMixin:
         text_box = self._battle_finish_text_box()  # 复识别通过，取统一可点击区域框。
         return text_box if text_box is not None else box  # 区域可取则返回区域框，否则退回原框。
 
-    def _hit_interrupt(self):
-        """检查当前帧是否命中致命中断弹窗特征（src/screens.py 的 INTERRUPTS 清单）。
+    def _battle_sync_error_visible(self):
+        # 通知正文上方为白底，普通战斗帧不增加 OCR。
+        frame = self.frame
+        if frame is None:
+            return False
+        h, w = frame.shape[:2]
+        sample = frame[int(h * 0.36):int(h * 0.39):4, int(w * 0.46):int(w * 0.54):4, :3]
+        return bool(sample.size and (sample > 210).mean() > 0.85 and self.is_screen("battle_sync_error"))
 
-        返回命中的 Box，未命中返回 None。清单为空 = 哨兵未激活，零开销直接跳过；
-        复用 P1.2 帧级缓存路径，检测不新增抓帧频率。特征未标注进 coco（ValueError）
-        时按未命中处理。
-        """
+    def _hit_interrupt(self):
+        """返回当前帧命中的中断特征名或界面名。"""
         for name in INTERRUPTS.get("features", ()):  # 遍历中断特征清单。
             try:  # 特征可能尚未标注进 coco。
                 box = self._find_feature_cached(name)  # 同帧只匹配一次。
             except ValueError:  # 未标注视为未命中。
                 continue
             if box is not None:  # 命中断线/维护/登录过期等弹窗。
-                return box
+                return name
+        for screen in INTERRUPTS.get("screens", ()):
+            visible = self._battle_sync_error_visible() if screen == "battle_sync_error" else self.is_screen(screen)
+            if visible:
+                return screen
         return None

@@ -189,9 +189,29 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             },
         })
 
+    def _enabled_completion(self) -> list[bool]:
+        options = (("企业塔", "tribe_tower"), ("模拟室", "simulation"), ("新人竞技场", "rookie_arena"),
+                   ("特殊竞技场", "special_arena"), ("冠军竞技场", "champion_arena"), ("收取排名奖励", "ranking_reward"))
+        checks = [self.is_done(key, self.done_keys[key]) for option, key in options if self.config.get(option)]
+        if bool(self.config.get("拦截战")) != bool(self.config.get("异常拦截战")):
+            checks.append(self.is_done("interception", self.done_keys["interception"]))
+        return checks
+
+    def is_completed(self) -> bool:
+        checks = self._enabled_completion()
+        return bool(checks) and all(checks)
+
     def run(self):  # 任务执行入口：先统一进入方舟，依次执行各子流程，最后返回大厅。
         self.log_info("方舟任务开始")  # 记录任务开始。
         self.failed_towers = []  # 重置本次运行的失败塔记录，避免残留上次数据。
+        if self.config.get("拦截战") and self.config.get("异常拦截战"):
+            self.log_warning("拦截战与异常拦截战不可同时开启，跳过拦截战子流程")
+        checks = self._enabled_completion()
+        if not checks or all(checks):
+            self.log_info("方舟已启用的项目均已完成，跳过" if checks else "方舟无可执行项目，跳过")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
         if not self.try_step(self._nav_to_ark, name="进入方舟", raise_on_fail=False):  # 统一入口：确认进入方舟界面，失败则中止整个任务。
             self.log_error("未能进入方舟界面，中止方舟任务")  # 记录中止原因。
             return  # 结束任务。
@@ -294,7 +314,6 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         common = self.config.get("拦截战")  # 通用拦截战开关。
         anomaly = self.config.get("异常拦截战")  # 异常个体拦截战开关。
         if common and anomaly:  # 两种拦截战共用入口与周期状态，不可并行，视为配置错误。
-            self.log_warning("拦截战与异常拦截战不可同时开启，跳过拦截战子流程")  # 记录配置冲突。
             return  # 不执行任何拦截战。
         if not common and not anomaly:  # 两者都未开启。
             self.log_info("拦截战未开启，跳过")  # 记录跳过原因。
@@ -588,7 +607,7 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
                 run.pending = True
                 break
             if target == "no_match":
-                run.refresh_reason = "没有符合条件的对手"
+                run.refresh_reason = "未找到可确认的对手"
                 continue
             if not self.is_feature_enabled(self._rookie_free_box(target.encounter)):
                 self.log_warning(f"未确认 {target.slot} 号对手可免费挑战，停止挑战")
@@ -655,20 +674,32 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         if not self.config.get("对手选择策略"):
             return _RookieOpponent(3)
 
+        previous_partial = last_partial = None
+
         def candidate():
+            nonlocal previous_partial, last_partial
+            previous_partial, last_partial = last_partial, None
             player = self._rookie_arena_read_cp("box_rookie_arena_player_cp")
             if player is None:
                 return None
-            missing = False
+            opponents = []
             for slot, (cp_name, _) in enumerate(_ROOKIE_CP_ENCOUNTER_PAIRS, 1):
                 opponent = self._rookie_arena_read_cp(cp_name)
-                if opponent is None:
-                    missing = True
-                elif opponent not in defeated_cp and player * _ROOKIE_ARENA_CP_RATIO > opponent:
+                opponents.append(opponent)
+                if opponent is not None and opponent not in defeated_cp and player * _ROOKIE_ARENA_CP_RATIO > opponent:
                     return _RookieOpponent(slot, player, opponent)
-            return None if missing else "no_match"
+            if None not in opponents:
+                return "no_match"
+            if any(opponents):
+                last_partial = (player, *opponents)
+            return None
 
-        return self._wait_outcome(candidate, time_out=5, interval=0.25, stable=0.25)
+        result = self._wait_outcome(candidate, time_out=5, interval=0.25, stable=0.25)
+        # 保留完整识别窗口。超时后，末两帧一致的部分读数只允许刷新列表。
+        if result is None and last_partial is not None and previous_partial == last_partial:
+            self.log_info(f"新人竞技场部分战力未确认，己方及三名对手读数 {last_partial}")
+            return "no_match"
+        return result
 
     def _rookie_arena_read_cp(self, feature_name):
         try:
@@ -683,7 +714,10 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         texts = self.ocr(box=box, frame_processor=lambda image: cv2.resize(
             image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC))
         # 拆框、混入字符和低置信度均不能用于战力比较。
-        if not texts or len(texts) != 1 or texts[0].confidence < 0.90:
+        if not texts or len(texts) != 1:
+            return None
+        if texts[0].confidence < 0.90:
+            self.log_debug(f"新人竞技场 {box.name} 战力置信度 {texts[0].confidence:.6f} 低于 0.90，忽略该读数")
             return None
         text = (texts[0].name or "").strip()
         return int(text) if re.fullmatch(r"[1-9][0-9]{0,8}", text) else None
@@ -943,6 +977,8 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             self._close_cheer_dialog()  # 关掉后恢复协议才能点到主页按钮。
         try:  # 弹窗清理异常不中断恢复。
             self._close_simulation_overclock_popup()  # 模拟室超频更新公告同样是模态框，会吞掉主页点击。
+        except TaskDisabledException:
+            raise
         except Exception as e:  # 特征缺失等异常。
             self.log_warning(f"关闭模拟室超频更新弹窗失败: {e}")  # 记录失败原因。
         return super()._recover_to_lobby(time_out=time_out)  # 交给基类恢复协议。

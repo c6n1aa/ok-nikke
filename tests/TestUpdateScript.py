@@ -1,10 +1,7 @@
-"""update.py（应用内更新 bootstrap）的纯函数单测。
-
-只测无副作用的部分：配置解析、更新源解析、依赖指纹、pip 命令、tag 排序/过滤、版本号读写。
-端到端 git 流程的开发期验证脚本（dev_tools/poc_update_flow.py，用真实 tag + 临时目录）已随 dev_tools/ 临时文件清理删除。
-"""
+"""更新脚本测试。版本切换只使用临时便携包与本地合成的 Git 历史。"""
 
 import ast
+import io
 import json
 import os
 import shutil
@@ -12,6 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -168,6 +168,216 @@ class TestParseRemoteTags(unittest.TestCase):
         self.assertEqual(update.parse_remote_tags(None), [])
 
 
+class TestUpdatePreview(unittest.TestCase):
+    @staticmethod
+    def _snapshot(root):
+        return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in root.rglob('*')}
+
+    def test_preview_has_no_side_effects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            update.write_version(folder, 'v1.0.0', previous='v0.9.9')
+            update.record_failure(folder, 'v1.0.1', '此前失败')
+            (root / update.MARKER_REL).write_bytes(b'pending')
+            before = self._snapshot(root)
+            for flags, expected in (([], '未知'), (['--no-pip'], '跳过'), (['--force-pip'], '强制')):
+                with self.subTest(flags=flags), ExitStack() as stack:
+                    stdout = stack.enter_context(redirect_stdout(io.StringIO()))
+                    blocked = [stack.enter_context(patch.object(update, name)) for name in (
+                        'log', 'set_console_title', 'wait_for_process_exit', '_backup_runner',
+                        '_write_marker', '_clear_marker', 'Git', 'run_command', '_install_requirements',
+                        'write_json', 'write_version', 'clear_failure', 'relaunch_app',
+                    )]
+                    code = update.main(['--root', folder, '--target', 'v1.0.1', '--dry-run', '--wait-pid', '123',
+                                        *flags])
+                    self.assertEqual(code, 0)
+                    self.assertIn('v1.0.0', stdout.getvalue())
+                    self.assertIn('v1.0.1', stdout.getvalue())
+                    self.assertIn(expected, stdout.getvalue())
+                    for operation in blocked:
+                        operation.assert_not_called()
+                    self.assertEqual(before, self._snapshot(root))
+
+    def test_preview_missing_target_does_not_create_files(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stderr(io.StringIO()) as stderr:
+            self.assertNotEqual(0, update.main(['--root', folder, '--dry-run']))
+            self.assertIn('--target', stderr.getvalue())
+            self.assertEqual({}, self._snapshot(Path(folder)))
+
+
+class TestListTagsCommand(unittest.TestCase):
+    def test_json_success_and_diagnostic_failure_are_separate(self):
+        cases = [
+            ('git', 0, '', '', []),
+            ('git', 0, TestParseRemoteTags.OUTPUT, '', ['v0.1.10', 'v0.1.2', 'v0.1.0']),
+            ('', 0, '', '', 'Git'),
+            ('git', 128, '', 'offline', 'offline'),
+            ('git', 0, 'invalid output', '', 'Git'),
+        ]
+        for git, status, output, error, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(update, 'find_git_exe', return_value=git), \
+                    patch.object(update, 'run_command', return_value=(status, output, error)) as run, \
+                    redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                result = update.main(['--root', folder, '--list-tags'])
+                if isinstance(expected, list):
+                    self.assertEqual(0, result)
+                    self.assertEqual(json.loads(stdout.getvalue()), expected)
+                    self.assertEqual('', stderr.getvalue())
+                else:
+                    self.assertNotEqual(0, result)
+                    self.assertEqual('', stdout.getvalue())
+                    self.assertIn(expected, stderr.getvalue())
+                if not git:
+                    run.assert_not_called()
+
+
+class TestPortableTarget(unittest.TestCase):
+    def setUp(self):
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        self.root = Path(base.name) / 'ok-nikke'
+        self.root.mkdir()
+        self.folder = str(self.root)
+        # 模拟仓库只允许 file 协议，隔离调用者的工作树、配置和凭据。
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
+                   GIT_TERMINAL_PROMPT='0')
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+
+    def _make_package(self):
+        for path in ('main.py', 'update.py', 'ok-nikke.exe', 'python/python.exe', 'python/pythonw.exe',
+                     'git/cmd/git.exe'):
+            (self.root / path).parent.mkdir(exist_ok=True, parents=True)
+            (self.root / path).touch()
+        update.write_version(self.folder, 'v1.0.0')
+
+    def _assert_blocked(self, reason):
+        before = TestUpdatePreview._snapshot(self.root)
+        with redirect_stderr(io.StringIO()) as stderr, ExitStack() as stack:
+            blocked = [stack.enter_context(patch.object(update, name)) for name in (
+                'log', 'Git', 'run_command', 'wait_for_process_exit', '_install_requirements', 'relaunch_app',
+            )]
+            code = update.main(['--root', self.folder, '--target', 'v1.1.0', '--wait-pid', '123'])
+            self.assertNotEqual(0, code)
+            self.assertIn(reason, stderr.getvalue())
+            for operation in blocked:
+                operation.assert_not_called()
+        self.assertEqual(before, TestUpdatePreview._snapshot(self.root))
+
+    def test_source_mixed_incomplete_and_linked_worktree_are_rejected(self):
+        self._assert_blocked('版本')
+        self._make_package()
+        self.assertEqual('', update.update_target_error(self.folder))
+        with patch.dict(os.environ, {'GIT_DIR': 'elsewhere'}):
+            self._assert_blocked('环境变量')
+        (self.root.parent / '.git').mkdir()
+        self._assert_blocked('其他 Git 工作区')
+        (self.root / '.git').write_text('gitdir: ../.git/worktrees/one', encoding='utf-8')
+        self._assert_blocked('工作树')
+        (self.root / '.venv').mkdir()
+        self._assert_blocked('开发环境')
+
+    def test_missing_bundled_files_are_rejected(self):
+        for path in ('ok-nikke.exe', 'python/python.exe', 'python/pythonw.exe', 'git/cmd/git.exe'):
+            with self.subTest(path=path):
+                self._make_package()
+                (self.root / path).unlink()
+                self._assert_blocked('缺少')
+
+    def test_existing_repo_requires_local_identity_and_clean_status(self):
+        self._make_package()
+        (self.root / '.git').mkdir()
+        updater = 'user.name ok-nikke-update\nuser.email update@ok-nikke.local'
+        for responses, reason in (
+            ([(0, str(self.root.parent), '')], '属于当前便携包'),
+            ([(0, self.folder, ''), (0, 'user.name Developer', '')], '更新器'),
+            ([(0, self.folder, ''), (0, updater, ''), (1, '', 'failed')], '修改状态'),
+            ([(0, self.folder, ''), (0, updater, ''), (0, ' M main.py', '')], '本地修改'),
+            ([(0, self.folder, ''), (0, updater, ''), (0, '?? local.py', '')], '未跟踪'),
+        ):
+            with self.subTest(reason=reason), patch.object(update, 'run_command', side_effect=responses) as run, \
+                    patch.object(update, 'Git') as git, redirect_stderr(io.StringIO()) as stderr:
+                code = update.main(['--root', self.folder, '--target', 'v0.9.0'])
+                self.assertNotEqual(0, code)
+                self.assertIn(reason, stderr.getvalue())
+                git.assert_not_called()
+                for call in run.call_args_list:
+                    self.assertIn('--no-optional-locks', call.args[0])
+                    self.assertIn(call.args[0][2], ('config', 'status', 'rev-parse'))
+                self.assertFalse((self.root / 'logs').exists())
+
+    def test_first_update_mirror_switch_and_downgrade_on_local_history(self):
+        git_exe = shutil.which('git')
+        if not git_exe:
+            self.skipTest('需要本地 Git')
+        self._make_package()
+        remote = self.root.parent / 'remote'
+        remote.mkdir()
+
+        def git(*args, cwd=remote):
+            return subprocess.run([git_exe, *args], cwd=cwd, capture_output=True, check=True,
+                                  encoding='utf-8').stdout.strip()
+
+        git('init', '-q')
+        git('config', 'user.name', 'test')
+        git('config', 'user.email', 'test@example.invalid')
+        for base in (remote, self.root):
+            (base / '.gitignore').write_text('ok-nikke.exe\n', encoding='utf-8')
+            (base / 'update.py').touch()
+        (remote / 'main.py').write_text('github', encoding='utf-8')
+        git('add', '-A')
+        git('commit', '-qm', 'base')
+        git('update-index', '--add', '--cacheinfo', f'160000,{git("rev-parse", "HEAD")},ok_templates')
+        (remote / '.gitmodules').write_text('[submodule "ok_templates"]\n\tpath = ok_templates\n\turl = ./unused\n',
+                                            encoding='utf-8')
+        (self.root / 'ok_templates').mkdir()
+        shutil.copyfile(remote / '.gitmodules', self.root / '.gitmodules')
+        git('add', '.gitmodules')
+        git('commit', '-qm', 'github')
+        git('tag', '-a', 'v1.1.0', '-m', 'github')
+        git('update-index', '--force-remove', 'ok_templates')
+        (remote / '.gitmodules').unlink()
+        (remote / 'main.py').write_text('cnb', encoding='utf-8')
+        (remote / 'mirror-only.txt').touch()
+        git('add', '-A')
+        git('commit', '-qm', 'cnb')
+        git('tag', 'v1.2.0')
+
+        self.enterContext(patch.object(update, 'pause_before_exit'))
+        self.enterContext(patch.object(update, 'set_console_title'))
+        pip = self.enterContext(patch.object(update, '_install_requirements'))
+        launch = self.enterContext(patch.object(update, 'relaunch_app'))
+        options = ['--root', self.folder, '--git-exe', git_exe, '--git-url', str(remote),
+                   '--no-relaunch', '--no-pip']
+        for tag, content in (('v1.1.0', 'github'), ('v1.2.0', 'cnb'), ('v1.1.0', 'github')):
+            with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                code = update.main([*options, '--target', tag])
+            self.assertEqual(0, code, stdout.getvalue() + stderr.getvalue())
+            self.assertEqual(tag, update.read_version(self.folder))
+            self.assertEqual(content, (self.root / 'main.py').read_text(encoding='utf-8'))
+            self.assertEqual(content == 'cnb', (self.root / 'mirror-only.txt').exists())
+            self.assertEqual(content == 'github',
+                             git('ls-files', '-s', 'ok_templates', cwd=self.root).startswith('160000'))
+            self.assertTrue((self.root / 'ok-nikke.exe').exists())
+            self.assertEqual('', update.update_target_error(self.folder, git_exe))
+
+        # 本地忽略文件不会出现在 status 中，检出时仍需保留。
+        with (self.root / '.git/info/exclude').open('a', encoding='utf-8') as f:
+            f.write('mirror-only.txt\n')
+        local_file = self.root / 'mirror-only.txt'
+        local_file.write_bytes(b'personal')
+        self.assertEqual('', update.update_target_error(self.folder, git_exe))
+        with redirect_stdout(io.StringIO()):
+            self.assertNotEqual(0, update.main([*options, '--target', 'v1.2.0']))
+        self.assertEqual(b'personal', local_file.read_bytes())
+        self.assertEqual('v1.1.0', update.read_version(self.folder))
+        (self.root / 'main.py').write_text('local edit', encoding='utf-8')
+        self.assertIn('本地修改', update.update_target_error(self.folder, git_exe))
+        pip.assert_not_called()
+        launch.assert_not_called()
+
+
 class TestVersionFile(unittest.TestCase):
 
     def test_read_strips_utf8_bom(self):
@@ -243,15 +453,34 @@ class TestGuardrails(unittest.TestCase):
         踩过的坑：`.gitignore` 里给 PyInstaller 用的 `*.manifest` 把 launcher/launcher.manifest
         一并忽略，git add 静默跳过 → CI 上构建入口 exe 直接 FileNotFoundError。
         """
-        if not shutil.which('git') or not os.path.isdir(os.path.join(ROOT, '.git')):
+        if not shutil.which('git') or not os.path.exists(os.path.join(ROOT, '.git')):
             self.skipTest('不是 git 工作区')
         required = ['launcher/launcher.c', 'launcher/launcher.manifest', 'launcher/launcher.rc',
                     'launcher/build.py']
         tracked = subprocess.run(['git', 'ls-files', '--error-unmatch', *required],
                                  cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(tracked.returncode, 0, f'未被 git 跟踪：{tracked.stderr.strip()}')
-        ignored = subprocess.run(['git', 'check-ignore', '--quiet', *required], cwd=ROOT)
-        self.assertNotEqual(ignored.returncode, 0, 'launcher 源码不能命中 .gitignore')
+        for path in required:
+            with self.subTest(path=path):
+                self._assert_not_ignored(path)
+
+    def _assert_not_ignored(self, path):
+        result = subprocess.run(['git', 'check-ignore', '--no-index', '--quiet', '--', path],
+                                cwd=ROOT, capture_output=True, text=True)
+        if result.returncode == 0:
+            self.fail(f'{path} 命中忽略规则')
+        self.assertEqual(result.returncode, 1,
+                         f'{path} 的 git check-ignore 失败 ({result.returncode}): {result.stderr.strip()}')
+
+    def test_ignore_check_distinguishes_ignored_file_and_git_error(self):
+        path = 'launcher/launcher.manifest'
+        for code, expected in ((0, '命中忽略规则'), (128, 'fatal: invalid arguments')):
+            with self.subTest(code=code), patch.object(subprocess, 'run') as run:
+                run.return_value = subprocess.CompletedProcess([], code, '', 'fatal: invalid arguments' if code else '')
+                with self.assertRaisesRegex(AssertionError, f'{path}.*{expected}'):
+                    self._assert_not_ignored(path)
+                run.assert_called_once_with(['git', 'check-ignore', '--no-index', '--quiet', '--', path],
+                                            cwd=ROOT, capture_output=True, text=True)
 
 
 class TestFailureRecordAndConsole(unittest.TestCase):

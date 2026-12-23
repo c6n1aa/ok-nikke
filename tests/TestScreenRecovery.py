@@ -1,15 +1,15 @@
 import re
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.screens import LOGIN_PAGE_PATTERN, SCREENS, _keyword
 from src.tasks.HarvestTask import HarvestTask
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 
 class TestScreenRecovery(TaskTestCase):
@@ -76,6 +76,10 @@ class TestScreenRecovery(TaskTestCase):
             "event_minigame_result": {"features": ["event_minigame_result"]},
             "event_minigame_select": {"features": ["event_minigame_start"]},
             "event_minigame_main": {"keywords": [_keyword(r"小\s*游\s*戏")], "ocr_box": "box_sub_pages_title"},
+            "battle_sync_error": {
+                "keywords": [_keyword(r"[战戰][斗鬥]\s*(?:资讯|資訊|信息)\s*同步失[败敗]")],
+                "ocr_box": [0.38, 0.395, 0.62, 0.495],
+            },
         }
         self.assertEqual(list(expected), list(SCREENS))  # 顺序敏感：current_screen 按插入顺序首命中。
         self.assertEqual(expected, SCREENS)
@@ -230,16 +234,13 @@ class TestScreenRecovery(TaskTestCase):
     def test_wait_screen_min_frames_requires_consecutive_hits(self):
         # min_frames=2：单次 True 不算进入，需连续两轮 True 才返回。
         self.task.register_screen("抖动页", features=["特征Z"], min_frames=2)
-        evals = []
+        def poll(condition, **kwargs):
+            return any(condition() for _ in range(4))
 
-        def fake_match(spec):
-            evals.append(1)
-            return [False, True, True, True][min(len(evals) - 1, 3)]
-
-        with patch.object(self.task, "_screen_match", side_effect=fake_match), \
-                patch.object(self.task, "sleep"):
+        with patch.object(self.task, "_screen_match", side_effect=[True, False, True, True]) as match, \
+                patch.object(self.task, "wait_until", side_effect=poll):
             self.assertTrue(self.task.wait_screen("抖动页", time_out=30))
-        self.assertGreaterEqual(len(evals), 3)  # 至少经历 False→True→True 三轮才通过。
+        self.assertEqual(4, match.call_count)  # 第二帧未命中后须重新累计。
 
     def test_transition_reclicks_when_swallowed(self):
         # 吞点击：第一次确认未命中时原地补点，第二次确认命中 → 不抛异常且点击了两次。
@@ -253,6 +254,91 @@ class TestScreenRecovery(TaskTestCase):
                 patch.object(self.task, "wait_screen", side_effect=fake_wait_screen):
             self.assertTrue(self.task.transition("目标页", click_feature="入口特征", retry_click=2))
         self.assertEqual(2, click_mock.call_count)  # 首次点击 + 一次原地补点。
+
+    def _transition_clock(self):
+        clock = self.enterContext(patch("src.tasks.base._navigation.time"))
+        clock.time.side_effect = AssertionError("转换预算应使用单调时钟")
+        clock.monotonic.return_value = 0.0
+        return clock.monotonic
+
+    def test_transition_long_load_keeps_configured_confirmation_window(self):
+        now = self._transition_clock()
+
+        def enter():
+            now.return_value = 3.5
+
+        with patch.object(self.task, "wait_screen", return_value=True) as wait:
+            self.assertTrue(self.task.transition("模拟室", click=enter, time_out=30, wait_confirm=10))
+        wait.assert_called_once_with("模拟室", time_out=10)
+
+    def test_transition_reclick_and_confirm_share_fractional_budget(self):
+        now = self._transition_clock()
+        click_finished = iter((1.0, 9.875))
+
+        def click(*args, **kwargs):
+            now.return_value = next(click_finished)
+
+        def confirm(*args, **kwargs):
+            if now.return_value == 1.0:
+                now.return_value = 9.75
+                return False
+            return True
+
+        with patch.object(self.task, "wait_click_feature", side_effect=click) as enter, \
+                patch.object(self.task, "wait_screen", side_effect=confirm) as wait:
+            self.assertTrue(self.task.transition("目标页", click_feature="入口", time_out=10,
+                                                 wait_confirm=10, after_sleep=0))
+        self.assertEqual([10, 0.25], [c.kwargs["time_out"] for c in enter.call_args_list])
+        self.assertEqual([9, 0.125], [c.kwargs["time_out"] for c in wait.call_args_list])
+
+    def test_transition_skips_reclick_without_time_for_fixed_delay(self):
+        now = self._transition_clock()
+        for elapsed in (9.0, 9.8, 10.0, 10.1):
+            with self.subTest(elapsed=elapsed), \
+                    patch.object(self.task, "wait_click_feature") as enter, \
+                    patch.object(self.task, "wait_screen") as wait, \
+                    patch.object(self.task, "current_screen", return_value="过场"), \
+                    patch.object(self.task, "save_failure_screenshot") as shot:
+                now.return_value = 0.0
+
+                def confirm(*args, at=elapsed, **kwargs):
+                    now.return_value = at
+                    return False
+
+                wait.side_effect = confirm
+                with self.assertRaises(WaitFailedException):
+                    self.task.transition("目标页", click_feature="入口", time_out=10, wait_confirm=10, after_sleep=1)
+                enter.assert_called_once_with("入口", time_out=9, raise_if_not_found=True, after_sleep=1)
+                wait.assert_called_once()
+                shot.assert_called_once_with("目标页")
+
+    def test_transition_slow_callback_does_not_start_late_confirmation(self):
+        now = self._transition_clock()
+
+        def slow_click():
+            now.return_value = 10.2
+
+        click = Mock(side_effect=slow_click)
+        with patch.object(self.task, "wait_screen") as wait, \
+                patch.object(self.task, "current_screen", return_value=None), \
+                patch.object(self.task, "save_failure_screenshot") as shot:
+            with self.assertRaises(WaitFailedException):
+                self.task.transition("目标页", click=click, time_out=10)
+        click.assert_called_once_with()
+        wait.assert_not_called()
+        shot.assert_called_once_with("目标页")
+
+    def test_transition_stopped_during_confirmation_never_reclicks(self):
+        self._transition_clock()
+        stopped = TaskDisabledException()
+        with patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "wait_screen", side_effect=stopped), \
+                patch.object(self.task, "save_failure_screenshot") as shot:
+            with self.assertRaises(TaskDisabledException) as ctx:
+                self.task.transition("目标页", box="入口")
+        self.assertIs(ctx.exception, stopped)
+        click.assert_called_once_with("入口", after_sleep=1)
+        shot.assert_not_called()
 
     def test_transition_raises_with_context_after_exhausted(self):
         # 重试耗尽：每次确认都不命中 → 补满 retry_click 次后抛 WaitFailedException，消息含目标界面与当前识别结果，且保存失败截图。
@@ -275,7 +361,8 @@ class TestScreenRecovery(TaskTestCase):
             self.assertFalse(self.task.is_screen("方舟"))
 
     def test_assert_screen_success(self):
-        self.task.assert_screen("lobby", time_out=5)
+        with patch.object(self.task, "wait_until", side_effect=lambda condition, **kw: condition()):
+            self.task.assert_screen("lobby", time_out=5)
 
     def test_assert_screen_raises_when_not_present(self):
         with patch.object(self.task, "wait_screen", return_value=None):
@@ -319,7 +406,8 @@ class TestScreenRecovery(TaskTestCase):
                 raise WaitFailedException("暂时失败")
 
         with patch.object(self.task, "_recover_to_lobby", return_value=True) as recover_mock, \
-                patch.object(self.task, "save_failure_screenshot"):
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "sleep"):
             result = self.task.try_step(step, name="恢复成功", retries=2)
         self.assertTrue(result)
         self.assertEqual(3, len(calls))
@@ -379,6 +467,42 @@ class TestScreenRecovery(TaskTestCase):
                 self.task.try_step(step, name="有消息步骤", retries=1)
         self.assertIn("找不到特征", warn_mock.call_args_list[0].args[0])
         cur_mock.assert_not_called()  # 消息非空，不触发界面识别。
+
+    def test_stop_during_failure_capture_or_recovery_aborts_retry(self):
+        for source in ("screenshot", "next_frame"):
+            stopped = TaskDisabledException()
+            step = Mock(side_effect=WaitFailedException("入口缺失"))
+            with self.subTest(source=source), \
+                    patch.object(self.task, "screenshot") as screenshot, \
+                    patch.object(self.task, "next_frame") as refresh, \
+                    patch.object(self.task, "dismiss_all_popups") as dismiss, \
+                    patch.object(self.task, "is_screen", return_value=True) as screen, \
+                    patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "wait_for_lobby") as lobby, \
+                    patch.object(self.task, "sleep") as sleep, \
+                    patch.object(self.task, "_report_result") as report:
+                getattr(self.task, source).side_effect = stopped
+                with self.assertRaises(TaskDisabledException) as ctx:
+                    self.task.try_step(step, name="入口", raise_on_fail=False)
+                self.assertIs(ctx.exception, stopped)
+                step.assert_called_once_with()
+                screenshot.assert_called_once_with(name="failure/入口")
+                self.assertEqual(refresh.call_count, int(source == "next_frame"))
+                for action in (dismiss, screen, click, lobby, sleep, report):
+                    action.assert_not_called()
+
+    def test_capture_and_refresh_errors_still_allow_recovery(self):
+        step = Mock(side_effect=[WaitFailedException("入口缺失"), None])
+        with patch.object(self.task, "screenshot", side_effect=OSError("无法保存")), \
+                patch.object(self.task, "next_frame", side_effect=ValueError("无帧")), \
+                patch.object(self.task, "dismiss_all_popups") as dismiss, \
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "wait_for_lobby") as lobby, \
+                patch.object(self.task, "sleep"):
+            self.assertTrue(self.task.try_step(step, name="入口"))
+        self.assertEqual(step.call_count, 2)
+        dismiss.assert_called_once_with(wait_for_popup=False, time_out=10)
+        lobby.assert_not_called()
 
     def test_recover_to_lobby_clicks_home_feature(self):
         fake_home = Box(100, 100, 50, 50, confidence=1, name="common_home")
@@ -512,8 +636,11 @@ class TestScreenRecovery(TaskTestCase):
     def test_close_overlay_default_keyword_is_pattern(self):
         # close_overlay 默认关键词必须传给 OCR 的是正则（部分匹配），兼容拆框/噪声文本。
         with patch.object(self.task, "ocr", return_value=[]) as ocr_mock, \
-                patch.object(self.task, "sleep"):
+                patch.object(self.task, "sleep"), \
+                patch("src.tasks.base._popups.time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             self.task.close_overlay(time_out=1, require_click=False)
+        ocr_mock.assert_called_once()
         keywords = ocr_mock.call_args.kwargs["match"]
         self.assertTrue(all(isinstance(p, re.Pattern) for p in keywords))
         self.assertTrue(any(p.search("点击领取奖励！") for p in keywords))

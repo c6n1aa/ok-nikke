@@ -34,6 +34,7 @@ class NikkeUpdateCard(QWidget):
     update_available_changed = Signal(bool)
     check_started = Signal()
     _tags_loaded = Signal(object)
+    _update_started = Signal(str, str)
     # 发现新版本时的通知范围：只弹窗口内 InfoBar（配「关于」页红点），不发系统托盘气泡
     # （框架的 MainWindow.show_notification 由 tray 参数决定是否调 notify_system()）
     NOTIFY_TRAY_BALLOON = False
@@ -117,6 +118,7 @@ class NikkeUpdateCard(QWidget):
         layout.addWidget(self.notes_label)
 
         self._tags_loaded.connect(self._apply_tags)
+        self._update_started.connect(self._on_update_started)
         self._set_version_controls_visible(False)
         logger.info(f'nikke update card ready, current_version={self.current_version!r}, '
                     f'channel={self.config["channel"]!r}')
@@ -153,13 +155,28 @@ class NikkeUpdateCard(QWidget):
                              self.window())
         if not confirm.exec():
             return
-        try:
-            update_config.start_update(target, wait_pid=os.getpid())
-        except Exception as error:
+        self._set_busy(True)
+        self._set_status('正在检查便携包目录…')
+
+        def run():
+            try:
+                update_config.start_update(target, wait_pid=os.getpid())
+            except Exception as error:
+                self._update_started.emit(target, str(error) or type(error).__name__)
+                return
+            self._update_started.emit(target, '')
+
+        threading.Thread(target=run, daemon=True, name='ok-nikke-update-start').start()
+
+    def _on_update_started(self, target, error):
+        if error:
             logger.error(f'start update failed: {error}')
+            self._set_busy(False)
+            self._selection_changed()
             self._set_status(f'启动更新失败：{error}')
             return
         logger.info(f'update to {target} started, quitting app')
+        action = '更新' if update_config.compare(target, self.current_version) > 0 else '降级'
         self._set_status(f'正在{action}到 {target}，应用即将自动重启…')
         # 先请求优雅退出（保存配置/收尾线程），超时再硬退；update.py 会等本进程真正退出
         communicate.quit.emit()
@@ -167,20 +184,29 @@ class NikkeUpdateCard(QWidget):
 
     # ------------------------------------------------------------ 内部
 
+    def _clear_versions(self):
+        self.tags = []
+        self.version_combo.clear()
+        self._set_version_controls_visible(False)
+        self.update_button.setEnabled(False)
+        self._set_notes('')
+        self.update_available_changed.emit(False)
+
     def _apply_tags(self, result):
         tags, error = result
         self._set_busy(False)
         if error:
-            self.tags = []
-            self.version_combo.clear()
-            self._set_version_controls_visible(False)
-            self.update_available_changed.emit(False)
+            self._clear_versions()
             self._set_status(f'检查更新失败：{error}')
             return
         # 只把正式版纳入可更新列表：预发布（v0.2.0-beta.1）不亮徽标、不进版本下拉，
         # 需要试的用户到 Release 页手动下载；这样「发布语义」与「更新语义」才对得上。
         # 下拉只列最近 MAX_VERSION_OPTIONS 个正式版（去掉当前版本），避免 tag 多了过长。
         self.tags = update_config.selectable_versions(tags, self.current_version)
+        if not self.tags:
+            self._clear_versions()
+            self._set_status('未获取到任何正式版本')
+            return
         self.version_combo.blockSignals(True)
         self.version_combo.clear()
         self.version_combo.addItems(self.tags)
@@ -194,10 +220,6 @@ class NikkeUpdateCard(QWidget):
             communicate.notification.emit(
                 f'发现新版本 {newest_newer}，可在「关于 → 应用更新」一键升级。',
                 'ok-nikke 更新', False, self.NOTIFY_TRAY_BALLOON, None, None, None)
-        if not self.tags:
-            self._set_version_controls_visible(False)
-            self._set_status('未获取到任何正式版本')
-            return
         self._set_version_controls_visible(True)
         if newest_newer is not None:
             index = self.tags.index(newest_newer) if newest_newer in self.tags else 0
@@ -230,24 +252,31 @@ class NikkeUpdateCard(QWidget):
                             f'（会重启应用；更新日志见 Release 页面）')
 
     def _channel_changed(self, index):
-        if index < 0 or index >= len(update_config.CHANNEL_OPTIONS):
-            return
-        self.config['channel'] = update_config.CHANNEL_OPTIONS[index][0]
-        self._save_config(f'应用更新源已切换为「{update_config.channel_label(self.config["channel"])}」，'
-                          f'请重新检查更新')
+        if self._save_option('channel', index, update_config.CHANNEL_VALUES, self.channel_combo):
+            self._clear_versions()
+            self._set_status(f'应用更新源已切换为「{update_config.channel_label(self.config["channel"])}」，'
+                             f'请重新检查更新')
 
     def _pip_changed(self, index):
-        if index < 0 or index >= len(update_config.PIP_INDEX_OPTIONS):
-            return
-        self.config['pip_index'] = update_config.PIP_INDEX_OPTIONS[index][0]
-        self._save_config(f'Pip 镜像源已切换为「{update_config.pip_index_label(self.config["pip_index"])}」，'
-                          f'下次更新重装依赖时生效')
+        if self._save_option('pip_index', index, update_config.PIP_INDEX_VALUES, self.pip_combo):
+            self._set_status(f'Pip 镜像源已切换为「{update_config.pip_index_label(self.config["pip_index"])}」，'
+                             f'下次更新重装依赖时生效')
 
-    def _save_config(self, status: str):
-        if update_config.save(self.config):
-            self._set_status(status)
-        else:
-            self._set_status('更新源配置写入失败（configs/update.json）')
+    def _save_option(self, key, index, values, combo):
+        if not 0 <= index < len(values):
+            return False
+        previous = self.config[key]
+        updated = {**self.config, key: values[index]}
+        if update_config.save(updated):
+            self.config = updated
+            return True
+        blocked = combo.blockSignals(True)
+        try:
+            combo.setCurrentIndex(values.index(previous) if previous in values else 0)
+        finally:
+            combo.blockSignals(blocked)
+        self._set_status('更新源配置写入失败（configs/update.json）')
+        return False
 
     def _open_download_url(self):
         if self.download_url:

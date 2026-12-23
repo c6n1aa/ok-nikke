@@ -1,0 +1,28 @@
+name: Pull request checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONIOENCODING: 'UTF-8'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify dependencies and run static checks
+        uses: ./.github/actions/check
+
+      - name: Offline regression tests
+        shell: pwsh
+        run: |
+          foreach ($suite in 'TestScreenRegistryIntegrity', 'TestEventStage', 'TestUpdateScript', 'TestUpdateConfig', 'TestReleaseNotes') {
+              python -m unittest "tests.$suite"
+              if ($LASTEXITCODE -ne 0) { throw "$suite failed" }
+          }

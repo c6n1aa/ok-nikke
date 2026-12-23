@@ -1,5 +1,6 @@
 # pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
 # 仅本测试文件：mock 出来的 find_one/load_snapshot 返回值已知非空，直接取属性；src/ 仍由这两条规则把关。
+import datetime
 import os
 import time
 import unittest
@@ -11,14 +12,14 @@ import cv2
 import numpy as np
 from ok import og
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src import event_calendar
-from src.config import config
+from src import event_calendar, game_time
 from src.tasks.ArkTask import ArkTask, _RookieOpponent, _RookieRun
 from src.tasks.base._navigation import NavigationMixin
 from tests.support.asserts import assert_any_call_semantic, assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -123,24 +124,76 @@ class TestArkTask(_DebugOffTestCase):
 
     def test_skip_tribe_tower_when_disabled(self):
         self.task.config["企业塔"] = False  # 用户未启用企业塔。
-        with patch.object(self.task, "_nav_to_ark"), \
+        self.task.failed_towers = [2]
+        with patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "ensure_screen") as ensure, \
+                patch.object(self.task, "_nav_to_ark") as enter, \
                 patch.object(self.task, "_do_tribe_tower_flow", side_effect=AssertionError("不应执行企业塔流程")), \
                 patch.object(self.task, "_do_simulation_flow"):
             self.task.run()
+        self.assertFalse(self.task.is_completed())
+        self.assertEqual([], self.task.failed_towers)
+        ensure.assert_not_called()
+        enter.assert_not_called()
+        self.exit_mock.assert_not_called()
         self.assertFalse(self.task.is_done("tribe_tower", "day"))
 
     def test_skip_when_already_done(self):
         self.task.mark_done("tribe_tower", "day")
-        with patch.object(self.task, "_nav_to_ark"), \
+        self.task.failed_towers = [3]
+        with patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "ensure_screen") as ensure, \
+                patch.object(self.task, "_nav_to_ark") as enter, \
                 patch.object(self.task, "_do_tribe_tower_flow", side_effect=AssertionError("不应执行企业塔流程")):
             self.task.run()
+        self.assertTrue(self.task.is_completed())
+        self.assertEqual([], self.task.failed_towers)
+        ensure.assert_not_called()
+        enter.assert_not_called()
+        self.exit_mock.assert_not_called()
         self.assertTrue(self.task.is_done("tribe_tower", "day"))
+
+    def test_no_pending_work_off_lobby_uses_lobby_gate_only(self):
+        self.task.mark_done("tribe_tower")
+        with self.task._collect_issues() as issues, \
+                patch.object(self.task, "is_screen", return_value=False), \
+                patch.object(self.task, "ensure_screen", return_value=False) as ensure, \
+                patch.object(self.task, "_nav_to_ark") as enter:
+            self.task.run()
+        ensure.assert_called_once_with("lobby", raise_on_fail=False)
+        enter.assert_not_called()
+        self.exit_mock.assert_not_called()
+        self.assertEqual({}, issues)
+
+    def test_completion_rechecks_enabled_keys_debug_and_day_boundary(self):
+        before = datetime.datetime(2026, 12, 20, 4, 59, tzinfo=game_time.GAME_TZ)
+        with patch.object(self.task, "_now_game", return_value=before) as now:
+            self.task.mark_done("tribe_tower")
+            self.assertTrue(self.task.is_completed())
+            for option in ("模拟室", "新人竞技场", "特殊竞技场", "收取排名奖励", "冠军竞技场"):
+                with self.subTest(option=option):
+                    self.task.config[option] = True
+                    self.assertFalse(self.task.is_completed())
+                    self.task.config[option] = False
+            with patch.object(self.task, "_in_debug", return_value=True):
+                self.assertFalse(self.task.is_completed())
+            self.assertTrue(self.task.is_completed())
+            now.return_value = before + datetime.timedelta(minutes=1)
+            self.assertFalse(self.task.is_completed())
+            self.task.mark_done("tribe_tower")
+            self.assertTrue(self.task.is_completed())
+            self.task.clear_done_all()
+            self.assertFalse(self.task.is_completed())
 
     def test_abort_when_lobby_not_found(self):
         with patch.object(self.task, "_nav_to_ark", side_effect=WaitFailedException("未找到")), \
                 patch.object(self.task, "_recover_to_lobby", return_value=True), \
+                patch.object(self.task, "save_failure_screenshot") as shot, \
+                patch.object(self.task, "sleep") as sleep, \
                 patch.object(self.task, "_do_tribe_tower_flow", side_effect=AssertionError("不应执行企业塔流程")):
             self.task.run()
+        self.assertEqual(shot.call_args_list, [call("进入方舟")] * 3)
+        self.assertEqual(sleep.call_count, 2)
         self.assertFalse(self.task.is_done("tribe_tower", "day"))
         self.exit_mock.assert_not_called()  # 未进入方舟直接中止，不执行返回大厅收尾。
 
@@ -332,10 +385,12 @@ class TestArkTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_feature", return_value=stage_box), \
                 patch.object(self.task, "get_box_by_name", return_value=battle_box), \
                 patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "click_box") as enter, \
                 patch.object(self.task, "wait_click_feature"), \
                 patch.object(self.task, "_climb_battle") as climb_mock:
             result = self.task._try_tower(2)
         self.assertTrue(result)
+        assert_called_once_semantic(enter, "box_tower_enter", raise_if_not_found=True)
         climb_mock.assert_called_once_with(2, battle_box)
 
     def test_try_tower_abandon_mode(self):
@@ -347,11 +402,13 @@ class TestArkTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_feature", return_value=stage_box), \
                 patch.object(self.task, "get_box_by_name", return_value=battle_box), \
                 patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "click_box") as enter, \
                 patch.object(self.task, "wait_click_feature"), \
                 patch.object(self.task, "_abandon_battle") as abandon_mock, \
                 patch.object(self.task, "_climb_battle", side_effect=AssertionError("不应正常爬塔")):
             result = self.task._try_tower(1)
         self.assertTrue(result)
+        assert_called_once_semantic(enter, "box_tower_enter", raise_if_not_found=True)
         abandon_mock.assert_called_once_with(battle_box)
 
     def test_climb_battle_success_with_next_stage(self):
@@ -720,6 +777,30 @@ class TestArkTaskSimulation(_DebugOffTestCase):
             self.assertTrue(self.task._recover_to_lobby())
         self.assertEqual(["close", "base"], order)  # 先关弹窗，再走基类恢复协议。
 
+    def test_stop_during_simulation_popup_cleanup_aborts_recovery(self):
+        stopped = TaskDisabledException()
+        with patch.object(self.task, "_do_simulation_flow", side_effect=WaitFailedException("模拟室入口")) as flow, \
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "_cheer_dialog_open", return_value=False), \
+                patch.object(self.task, "_close_simulation_overclock_popup", side_effect=stopped), \
+                patch.object(NavigationMixin, "_recover_to_lobby", return_value=True) as recover, \
+                patch.object(self.task, "sleep") as sleep, \
+                patch.object(self.task, "mark_done") as mark:
+            with self.assertRaises(TaskDisabledException) as ctx:
+                self.task._do_simulation()
+        self.assertIs(ctx.exception, stopped)
+        flow.assert_called_once_with()
+        recover.assert_not_called()
+        sleep.assert_not_called()
+        mark.assert_not_called()
+
+    def test_simulation_popup_detection_error_still_allows_recovery(self):
+        with patch.object(self.task, "_cheer_dialog_open", return_value=False), \
+                patch.object(self.task, "_close_simulation_overclock_popup", side_effect=ValueError("缺少特征")), \
+                patch.object(NavigationMixin, "_recover_to_lobby", return_value=True) as recover:
+            self.assertTrue(self.task._recover_to_lobby(time_out=8))
+        recover.assert_called_once_with(time_out=8)
+
     def test_flow_full_success_skips_level_and_toggle(self):
         red_dot = Box(1387, 804, 36, 45, confidence=1, name="red_dot")  # 徽标红点。
         level5 = Box(1511, 406, 74, 84, confidence=1, name="simulation_level5")  # 已选中 Lv.5。
@@ -1081,6 +1162,7 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
     def test_skip_when_disabled(self):
         self.task.config["新人竞技场"] = False  # 用户未启用新人竞技场。
         with patch.object(self.task, "_do_rookie_arena_flow", side_effect=AssertionError("不应执行新人竞技场流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertFalse(self.task.is_done("rookie_arena", "day"))
@@ -1088,6 +1170,7 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
     def test_skip_when_already_done(self):
         self.task.mark_done("rookie_arena", "day")  # 标记本周期已完成。
         with patch.object(self.task, "_do_rookie_arena_flow", side_effect=AssertionError("不应执行新人竞技场流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertTrue(self.task.is_done("rookie_arena", "day"))
@@ -1292,6 +1375,83 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
         with patch.object(self.task, "get_box_by_name", side_effect=ValueError("missing")):
             self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
 
+    def test_weak_ocr_on_one_strong_row_refreshes_then_only_fights_verified_target(self):
+        self._mock_rookie_navigation()
+        self._poll(15)
+        run = _RookieRun()
+        actions = []
+        # 0.899 在框架日志中显示为 0.90，模拟 15 帧中仅第 10 帧读数过线。
+        readings = iter([0.899] * 9 + [0.95] + [0.899] * 5)
+
+        def read(*, box, **kwargs):
+            if "player" in box.name:
+                value, score = "2848754", 1.0
+            elif "o1_cp" in box.name:
+                value, score = "3348064", 1.0
+            elif "o2_cp" in box.name:
+                value, score = ("2000000", 1.0) if actions else ("3811841", next(readings))
+            else:
+                value, score = "2587008", 1.0
+            return [Box(0, 0, 10, 10, confidence=score, name=value)]
+
+        with patch.object(self.task, "_rookie_free_available", side_effect=[True, True, False]), \
+                patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
+                patch.object(self.task, "ocr", side_effect=read), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "_rookie_refresh_opponents", side_effect=lambda: actions.append("刷新") or True), \
+                patch.object(self.task, "_rookie_arena_fight", side_effect=lambda target, run: actions.append(target)):
+            self.task._do_rookie_arena_flow(run)
+        self.assertEqual(["刷新", _RookieOpponent(2, 2848754, 2000000)], actions)
+        self.assertFalse(run.pending)
+
+    def test_partial_reads_cannot_select_unverified_opponent_or_refresh_on_blank_list(self):
+        self._poll()
+        for frame in ([100000, None, None, None], [None]):
+            with self.subTest(frame=frame), patch.object(self.task, "_rookie_arena_read_cp", side_effect=frame * 2):
+                self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
+        with patch.object(self.task, "_rookie_arena_read_cp", side_effect=[100000, None, 60000] * 2):
+            self.assertEqual(_RookieOpponent(2, 100000, 60000), self.task._rookie_arena_pick_opponent(set()))
+
+    def test_unstable_partial_list_does_not_trigger_refresh(self):
+        self._poll()
+        with patch.object(self.task, "_rookie_arena_read_cp",
+                          side_effect=[100000, None, 90000, 98000, 100000, None, 96000, 98000]):
+            self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
+
+    def test_partial_list_waits_for_late_verified_opponent_before_refreshing(self):
+        self._poll(4)
+        frames = [100000, 90000, None, 98000] * 2 + [100000, 90000, 60000] * 2
+        with patch.object(self.task, "_rookie_arena_read_cp", side_effect=frames):
+            self.assertEqual(_RookieOpponent(2, 100000, 60000), self.task._rookie_arena_pick_opponent(set()))
+
+    def test_lost_player_reading_invalidates_previous_partial_list(self):
+        self._poll(3)
+        frames = [100000, 90000, None, 98000] * 2 + [None]
+        with patch.object(self.task, "_rookie_arena_read_cp", side_effect=frames):
+            self.assertIsNone(self.task._rookie_arena_pick_opponent(set()))
+
+    def test_low_confidence_weak_opponent_cannot_be_challenged(self):
+        self._mock_rookie_navigation()
+        self._poll()
+        self._opponent_values = {"o1": 90000, "o2": 50000, "o3": 96000}
+
+        def read(**kwargs):
+            boxes = self._ocr_texts(**kwargs)
+            if "o2_cp" in kwargs["box"].name:
+                boxes[0].confidence = 0.899
+            return boxes
+
+        with patch.object(self.task, "get_box_by_name", side_effect=self._cp_boxes), \
+                patch.object(self.task, "ocr", side_effect=read), \
+                patch.object(self.task, "_rookie_free_available", side_effect=[True, True]), \
+                patch.object(self.task, "_rookie_refresh_opponents", return_value=False) as refresh, \
+                patch.object(self.task, "_rookie_arena_fight") as fight, self.task._collect_issues() as issues:
+            self.task._do_rookie_arena()
+        refresh.assert_called_once_with()
+        fight.assert_not_called()
+        self.assertFalse(self.task.is_done("rookie_arena"))
+        self.assertEqual({"新人竞技场": "待核实"}, issues)
+
     def _mock_rookie_navigation(self):
         self.enterContext(patch.object(self.task, "_nav_to_arena"))
         self.enterContext(patch.object(self.task, "_click_entry_race_closed", return_value="entered"))
@@ -1406,6 +1566,7 @@ class TestArkTaskSpecialArena(_DebugOffTestCase):
     def test_skip_when_disabled(self):
         self.task.config["特殊竞技场"] = False  # 用户未启用特殊竞技场。
         with patch.object(self.task, "_do_special_arena_flow", side_effect=AssertionError("不应执行特殊竞技场流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertFalse(self.task.is_done("special_arena", "day"))
@@ -1413,6 +1574,7 @@ class TestArkTaskSpecialArena(_DebugOffTestCase):
     def test_skip_when_already_done(self):
         self.task.mark_done("special_arena", "day")  # 标记本周期已完成。
         with patch.object(self.task, "_do_special_arena_flow", side_effect=AssertionError("不应执行特殊竞技场流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertTrue(self.task.is_done("special_arena", "day"))
@@ -1625,6 +1787,7 @@ class TestArkTaskRankingReward(_DebugOffTestCase):
     def test_skip_when_disabled(self):
         self.task.config["收取排名奖励"] = False  # 用户未启用收取排名奖励。
         with patch.object(self.task, "_do_ranking_reward_flow", side_effect=AssertionError("不应执行收取排名奖励流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertFalse(self.task.is_done("ranking_reward", "day"))
@@ -1632,6 +1795,7 @@ class TestArkTaskRankingReward(_DebugOffTestCase):
     def test_skip_when_already_done(self):
         self.task.mark_done("ranking_reward", "day")  # 标记本周期已完成。
         with patch.object(self.task, "_do_ranking_reward_flow", side_effect=AssertionError("不应执行收取排名奖励流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertTrue(self.task.is_done("ranking_reward", "day"))
@@ -1749,6 +1913,7 @@ class TestArkTaskInterception(_DebugOffTestCase):
     def test_skip_when_both_disabled(self):
         """通用与异常拦截战均未开启：整段跳过且不标记完成。"""
         with patch.object(self.task, "_do_interception_flow", side_effect=AssertionError("均关闭时不应执行流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertFalse(self.task.is_done("interception", "day"))
@@ -1758,17 +1923,30 @@ class TestArkTaskInterception(_DebugOffTestCase):
         self.task.config["拦截战"] = True
         self.task.config["异常拦截战"] = True
         with patch.object(self.task, "_do_interception_flow", side_effect=AssertionError("互斥时不应执行流程")), \
-                patch.object(self.task, "_nav_to_ark"):
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "log_warning") as warning, \
+                patch.object(self.task, "_nav_to_ark") as enter:
             self.task.run()
+        self.assertFalse(self.task.is_completed())
+        warning.assert_called_once()
+        self.assertIn("不可同时开启", warning.call_args.args[0])
+        enter.assert_not_called()
         self.assertFalse(self.task.is_done("interception", "day"))
 
     def test_skip_when_already_done(self):
         self.task.mark_done("interception", "day")  # 标记本周期已完成。
         self.task.config["拦截战"] = True
         with patch.object(self.task, "_do_interception_flow", side_effect=AssertionError("不应执行拦截战流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertTrue(self.task.is_done("interception", "day"))
+        self.assertTrue(self.task.is_completed())
+        self.task.config["拦截战"] = False
+        self.task.config["异常拦截战"] = True
+        self.assertTrue(self.task.is_completed())
+        self.task.clear_done("interception")
+        self.assertFalse(self.task.is_completed())
 
     def test_success_marks_done(self):
         self.task.config["拦截战"] = True
@@ -2006,6 +2184,7 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
     def test_skip_when_disabled(self):
         self.task.config["冠军竞技场"] = False  # 用户未启用冠军竞技场应援。
         with patch.object(self.task, "_do_champion_arena_cheer_flow", side_effect=AssertionError("不应执行应援流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertFalse(self.task.is_done("champion_arena", "day"))
@@ -2013,6 +2192,7 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
     def test_skip_when_already_done(self):
         self.task.mark_done("champion_arena", "day")  # 标记本周期已完成。
         with patch.object(self.task, "_do_champion_arena_cheer_flow", side_effect=AssertionError("不应执行应援流程")), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "_nav_to_ark"):
             self.task.run()
         self.assertTrue(self.task.is_done("champion_arena", "day"))

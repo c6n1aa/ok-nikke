@@ -1,14 +1,14 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.CashShopTask import CashShopTask
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -45,6 +45,8 @@ class TestCashShopTask(_DebugOffTestCase):
         super().setUp()
         _isolate_task_config(self.task, 'CashShopTask')
         self.task.clear_done_all()
+        self.task._pack_issues.clear()
+        self.task._submitted_packs.clear()
 
     def test_config_defaults(self):
         self.assertEqual("付费商店", self.task.name)
@@ -67,11 +69,7 @@ class TestCashShopTask(_DebugOffTestCase):
 
     def test_enter_cash_shop_transitions_to_screen(self):
         # 迁移到 transition 原语：点击入口后由原语等待确认进入付费商店界面。
-        # 冻结 time.time()：transition 用 int(deadline - time.time()) 把确认等待压进总预算，
-        # 而 Windows 上 time.time() 分辨率只有 15.625ms——两次取时间一旦跨过一个 tick 就截断成 9，
-        # 断言会随机器负载抖动（CI 上同进程后台线程抢占，跨 tick 概率远高于本地）。
-        with patch('time.time', return_value=1000.0), \
-                patch.object(self.task, "wait_click_feature") as click_mock, \
+        with patch.object(self.task, "wait_click_feature") as click_mock, \
                 patch.object(self.task, "wait_screen", return_value=True) as wait_mock:
             self.task._enter_cash_shop()
         assert_called_once_semantic(click_mock, "cash_shop", raise_if_not_found=True)
@@ -93,9 +91,11 @@ class TestCashShopTask(_DebugOffTestCase):
         self.task.mark_done("cash_shop_daily", "day")
         self.task.mark_done("cash_shop_weekly", "week")
         self.task.mark_done("cash_shop_monthly", "month")
-        with patch.object(self.task, "ensure_screen", return_value=True), \
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", side_effect=[True, False]), \
                 patch.object(self.task, "_combined_step", side_effect=AssertionError("不应执行领取流程")):
             self.task.run()
+            self.task.run()
+        self.assertEqual({}, issues)
         self.assertTrue(self.task.is_completed())
 
     def test_runs_combined_step_when_not_done(self):
@@ -105,25 +105,124 @@ class TestCashShopTask(_DebugOffTestCase):
         combined_mock.assert_called_once()
 
     def test_abort_when_lobby_not_found(self):
-        with patch.object(self.task, "ensure_screen", return_value=False), \
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=False), \
                 patch.object(self.task, "_combined_step", side_effect=AssertionError("不应执行领取流程")):
             self.task.run()
+        self.assertEqual({"付费商店": "执行失败"}, issues)
         self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
 
+    def _mock_shop_navigation(self):
+        self.enterContext(patch.object(self.task, "ensure_screen", return_value=True))
+        self.enterContext(patch.object(self.task, "_enter_cash_shop"))
+        self.enterContext(patch.object(self.task, "_dismiss_spending_limit"))
+        self.enterContext(patch.object(self.task, "current_screen", return_value="cash_shop"))
+        self.enterContext(patch.object(self.task, "save_failure_screenshot"))
+        self.recover = self.enterContext(patch.object(self.task, "_recover_to_lobby", return_value=True))
+        self.enterContext(patch.object(self.task, "sleep"))
+        return self.enterContext(patch.object(self.task, "_exit_to_lobby"))
+
+    def test_both_pack_failures_are_reported_only_for_current_run(self):
+        exit_shop = self._mock_shop_navigation()
+        with patch.object(self.task, "_do_stepup_pack", side_effect=[WaitFailedException(), None]), \
+                patch.object(self.task, "_do_ordinary_packs", side_effect=[WaitFailedException(), None]), \
+                patch.object(self.task, "log_info") as log:
+            with self.task._collect_issues() as issues:
+                self.task.run()
+            self.assertEqual({"STEP UP 免费礼包": "执行失败", "普通免费礼包": "执行失败"}, issues)
+            self.assertNotIn(call("付费商店任务完成。"), log.call_args_list)
+            exit_shop.assert_called_once()
+            with self.task._collect_issues() as issues:
+                self.task.run()
+            self.assertEqual({}, issues)
+            log.assert_called_with("付费商店任务完成。")
+
+    def test_retry_success_discards_earlier_pack_failures(self):
+        exit_shop = self._mock_shop_navigation()
+        exit_shop.side_effect = [WaitFailedException(), None]
+        with patch.object(self.task, "_do_stepup_pack", side_effect=[WaitFailedException(), None]), \
+                patch.object(self.task, "_do_ordinary_packs", side_effect=[WaitFailedException(), None]), \
+                self.task._collect_issues() as issues:
+            self.task.run()
+        self.assertEqual(2, exit_shop.call_count)
+        self.assertEqual({}, issues)
+
+    def test_only_stepup_pending_does_not_report_completed_ordinary_packs(self):
+        self._mock_shop_navigation()
+        for _, key, period in self.task._ORDINARY_TABS:
+            self.task.mark_done(key, period)
+        with patch.object(self.task, "_do_stepup_pack"), \
+                patch.object(self.task, "_do_ordinary_packs") as ordinary, \
+                self.task._collect_issues() as issues:
+            self.task.run()
+        self.assertEqual({}, issues)
+        ordinary.assert_not_called()
+
+    def test_entry_retry_exhaustion_is_reported_once(self):
+        self._mock_shop_navigation()
+        with patch.object(self.task, "_enter_cash_shop", side_effect=WaitFailedException()), \
+                patch.object(self.task, "_report_result") as report, patch.object(self.task, "log_info") as log:
+            self.task.run()
+        report.assert_called_once_with("付费商店", "执行失败")
+        self.assertNotIn(call("付费商店任务完成。"), log.call_args_list)
+
+    def test_missing_tab_and_unclear_claims_keep_separate_results(self):
+        self._mock_shop_navigation()
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr", side_effect=[_fake_box("STEP UP"), None,
+                                                                    _fake_box("每周")]) as tabs, \
+                patch.object(self.task, "_stepup_state", return_value=("free", _fake_box("免费"))), \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
+                patch.object(self.task, "wait_feature", side_effect=[None, _fake_box("sold")]), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "dismiss_all_popups", return_value=False) as dismiss, \
+                self.task._collect_issues() as issues:
+            self.task.run()
+        self.assertEqual(2, click.call_count)
+        self.recover.assert_called_once_with()
+        self.assertEqual(3, tabs.call_count)
+        self.assertEqual([call(time_out=10), call(time_out=10)], dismiss.call_args_list)
+        self.assertEqual({"STEP UP 免费礼包": "待核实", "每日免费礼包": "执行失败", "每周免费礼包": "待核实"}, issues)
+        self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
+        self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
+        self.assertFalse(self.task.is_done("cash_shop_weekly", "week"))
+        self.assertFalse(self.task.is_done("cash_shop_monthly", "month"))
+
+    def test_interrupted_claim_reports_uncertain_unless_stopped(self):
+        exit_shop = self._mock_shop_navigation()
+        self.task.mark_done("cash_shop_stepup", "day")
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr", return_value=_fake_box("每日")), \
+                patch.object(self.task, "wait_feature", return_value=None), patch.object(self.task, "click_box"), \
+                patch.object(self.task, "dismiss_all_popups",
+                             side_effect=[WaitFailedException(), TaskDisabledException()]) as dismiss:
+            with self.task._collect_issues() as issues:
+                self.task.run()
+            self.assertEqual({"每日免费礼包": "待核实"}, issues)
+            self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
+            with self.task._collect_issues() as issues, self.assertRaises(TaskDisabledException):
+                self.task.run()
+            self.assertEqual({}, issues)
+        self.assertEqual([call(time_out=10), call(time_out=10)], dismiss.call_args_list)
+        exit_shop.assert_called_once()
+
     def test_stepup_pack_buys_when_free_found(self):
+        free = _fake_box("免费")
         with patch.object(self.task, "_switch_nav") as nav_mock, \
                 patch.object(self.task, "get_box_by_name",
                              side_effect=lambda name: _fake_box(name, 100, 100, 50, 50)) as box_mock, \
                 patch.object(self.task, "wait_click_ocr", return_value=_fake_box("STEP UP")) as tab_mock, \
-                patch.object(self.task, "wait_ocr", return_value=[_fake_box("免费")]) as ocr_mock, \
+                patch.object(self.task, "_stepup_state", side_effect=[("free", free), ("sold", None)]) as state, \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
                 patch.object(self.task, "click_box") as click_mock, \
-                patch.object(self.task, "dismiss_all_popups") as mask_mock:
+                patch.object(self.task, "dismiss_all_popups", return_value=True) as mask_mock:
             self.task._do_stepup_pack()
         nav_mock.assert_called_once_with("cash_shop_limited_time_page", "cash_shop_nav_limited_time_package")
         self.assertEqual(1, tab_mock.call_count)
-        ocr_mock.assert_called_once()
-        self.assertEqual(1, click_mock.call_count)
-        mask_mock.assert_called_once()
+        self.assertRegex("STEPUP礼包", tab_mock.call_args.kwargs["match"])
+        self.assertRegex("STEP UP礼包", tab_mock.call_args.kwargs["match"])
+        self.assertEqual(2, state.call_count)
+        click_mock.assert_called_once_with(free, after_sleep=1)
+        mask_mock.assert_called_once_with(time_out=10)
         # 免费按钮区域名须与 coco 标注一致，否则 get_box_by_name 返回 None 退化为全屏 OCR。
         box_mock.assert_any_call("box_cash_shop_stepup_free")
         self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
@@ -133,11 +232,114 @@ class TestCashShopTask(_DebugOffTestCase):
                 patch.object(self.task, "get_box_by_name",
                              side_effect=lambda name: _fake_box(name, 100, 100, 50, 50)), \
                 patch.object(self.task, "wait_click_ocr", return_value=_fake_box("STEP UP")), \
-                patch.object(self.task, "wait_ocr", return_value=[]), \
+                patch.object(self.task, "_stepup_state", return_value=(None, None)), \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
                 patch.object(self.task, "click_box", side_effect=AssertionError("不应点击")), \
-                patch.object(self.task, "dismiss_all_popups"):
+                patch.object(self.task, "dismiss_all_popups") as dismiss:
             self.task._do_stepup_pack()
+        dismiss.assert_not_called()
+        self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
+        self.assertEqual({"STEP UP 免费礼包": "待核实"}, self.task._pack_issues)
+
+    def test_stepup_already_sold_skips_click(self):
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr"), patch.object(self.task, "_wait_outcome", return_value="sold"), \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "dismiss_all_popups") as dismiss:
+            self.task._do_stepup_pack()
+        click.assert_not_called()
+        dismiss.assert_not_called()
         self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
+
+    def test_stepup_transient_free_state_does_not_trigger_a_click(self):
+        observations = [("free", _fake_box("免费")), (None, None), ("sold", None), ("sold", None)]
+
+        def poll(check, **kwargs):
+            for _ in observations:
+                result = check()
+                if result:
+                    return result
+            return None
+
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr"), patch.object(self.task, "wait_until", side_effect=poll), \
+                patch.object(self.task, "_stepup_state", side_effect=observations) as probe, \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "sleep"), \
+                patch.object(self.task, "dismiss_all_popups") as dismiss, patch("src.tasks.base._screen.time") as clock:
+            clock.monotonic.side_effect = [0, 0.1, 0.3, 0.6, 1.1, 1.2]
+            self.task._do_stepup_pack()
+        self.assertEqual(4, probe.call_count)
+        click.assert_not_called()
+        dismiss.assert_not_called()
+        self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
+
+    def test_stepup_requires_consistent_price_count_and_sold_marker(self):
+        tab_bar = _fake_box("bar", 7, 367, 1150, 81)
+        price = _fake_box("price", 1490, 756, 223, 84)
+        free = _fake_box("免费", 1588, 790, 60, 30)
+        paid = _fake_box("￥800.00", 1530, 769, 120, 30)
+        remaining = _fake_box("剩余1/1", 1570, 689, 78, 23)
+        sold = _fake_box("剩余0/1", 1570, 689, 78, 23)
+        with patch.object(self.task, "_ref_scale", return_value=1), \
+                patch.object(self.task, "is_screen", return_value=True) as screen, \
+                patch.object(self.task, "ocr", return_value=[_fake_box("STEPUP礼包")]), \
+                patch.object(self.task, "is_feature_enabled", return_value=True) as enabled, \
+                patch.object(self.task, "_ocr_region_upscaled") as ocr, patch.object(self.task, "find_one") as find:
+            for texts, marker, expected in [
+                ([remaining, free], None, ("free", free)),
+                ([sold, free], _fake_box("SOLD OUT"), ("sold", None)),
+                ([remaining, paid], None, (None, None)),
+                ([remaining, paid, free], None, (None, None)),
+                ([free], None, (None, None)),
+                ([remaining, sold, free], None, (None, None)),
+                ([remaining, free], _fake_box("SOLD OUT"), (None, None)),
+                ([sold, free], None, (None, None)),
+            ]:
+                with self.subTest(texts=texts, marker=marker):
+                    ocr.return_value = texts
+                    find.return_value = marker
+                    self.assertEqual(expected, self.task._stepup_state(tab_bar, price))
+            self.assertEqual((1490, 636, 223, 204), self._coords(ocr.call_args.args[0]))
+            self.assertEqual("cash_shop_free_package_sold_out", find.call_args.args[0])
+            self.assertEqual((1200, 690, 227, 129), self._coords(find.call_args.kwargs["box"]))
+            ocr.return_value = [remaining, free]
+            find.return_value = None
+            enabled.side_effect = [True, False]  # 页签已选中，免费按钮不可用。
+            self.assertEqual((None, None), self.task._stepup_state(tab_bar, price))
+            enabled.side_effect = None
+            ocr.reset_mock()
+            enabled.return_value = False
+            self.assertEqual((None, None), self.task._stepup_state(tab_bar, price))
+            enabled.return_value = True
+            screen.return_value = False
+            self.assertEqual((None, None), self.task._stepup_state(tab_bar, price))
+            ocr.assert_not_called()
+
+    @staticmethod
+    def _coords(box):
+        return box.x, box.y, box.width, box.height
+
+    def test_unverified_claims_not_submitted_again_on_reentry(self):
+        exit_shop = self._mock_shop_navigation()
+        exit_shop.side_effect = [WaitFailedException(), None]
+        self.task.mark_done("cash_shop_weekly", "week")
+        self.task.mark_done("cash_shop_monthly", "month")
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr", return_value=_fake_box("tab")), \
+                patch.object(self.task, "_stepup_state", return_value=("free", _fake_box("免费"))), \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
+                patch.object(self.task, "wait_feature", return_value=None) as sold, \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss, \
+                self.task._collect_issues() as issues:
+            self.task.run()
+        self.recover.assert_called_once_with()
+        exit_shop.assert_called_once()
+        self.assertEqual(2, sold.call_count)
+        self.assertEqual(["免费", "cash_shop_free_package_sold_out"], [c.args[0].name for c in click.call_args_list])
+        self.assertEqual([call(time_out=10), call(time_out=10)], dismiss.call_args_list)
+        self.assertEqual({"STEP UP 免费礼包": "待核实", "每日免费礼包": "待核实"}, issues)
+        self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
+        self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
 
     def test_switch_nav_skips_click_when_already_on_page(self):
         # 已在目标页：页签处于高亮态、模板匹配不到，必须跳过点击（BUG 现场即此分支缺失）。
@@ -161,9 +363,9 @@ class TestCashShopTask(_DebugOffTestCase):
     def test_ordinary_packs_skip_done_tabs(self):
         self.task.mark_done("cash_shop_daily", "day")
         with patch.object(self.task, "_switch_nav"), \
-                patch.object(self.task, "wait_feature",
-                             side_effect=lambda feature, *a, **kw: None
-                             if feature == "cash_shop_free_package_sold_out" else _fake_box(feature)), \
+                patch.object(self.task, "wait_feature", side_effect=[None, _fake_box("sold")] * 2), \
+                patch.object(self.task, "is_screen", return_value=True) as screen, \
+                patch.object(self.task, "ocr", side_effect=AssertionError("普通礼包售罄复核只检查模板与页面")), \
                 patch.object(self.task, "get_box_by_name",
                              side_effect=lambda name: _fake_box(name, 100, 100, 50, 50)), \
                 patch.object(self.task, "wait_click_ocr",
@@ -174,10 +376,28 @@ class TestCashShopTask(_DebugOffTestCase):
         # 每日已完成被跳过，只点击了每周/每月两个页签。
         self.assertEqual(2, tab_mock.call_count)
         self.assertEqual(2, click_mock.call_count)
-        self.assertEqual(2, mask_mock.call_count)
+        self.assertEqual(["每周", "每月"], [c.kwargs["match"].pattern for c in tab_mock.call_args_list])
+        self.assertEqual([call("cash_shop_ordinary_page")] * 2, screen.call_args_list)
+        self.assertEqual([call(time_out=10), call(time_out=10)], mask_mock.call_args_list)
         self.assertTrue(self.task.is_done("cash_shop_daily", "day"))
         self.assertTrue(self.task.is_done("cash_shop_weekly", "week"))
         self.assertTrue(self.task.is_done("cash_shop_monthly", "month"))
+
+    def test_ordinary_claim_requires_sold_marker_on_ordinary_page(self):
+        self.task.mark_done("cash_shop_weekly", "week")
+        self.task.mark_done("cash_shop_monthly", "month")
+        with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "wait_click_ocr", return_value=_fake_box("每日")), \
+                patch.object(self.task, "wait_feature", side_effect=[None, _fake_box("sold")]), \
+                patch.object(self.task, "is_screen", return_value=False) as screen, \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss:
+            self.task._do_ordinary_packs()
+        click.assert_called_once()
+        dismiss.assert_called_once_with(time_out=10)
+        screen.assert_called_once_with("cash_shop_ordinary_page")
+        self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
+        self.assertEqual({"每日免费礼包": "待核实"}, self.task._pack_issues)
 
     def test_ordinary_pack_sold_out_skips_buy(self):
         with patch.object(self.task, "_switch_nav"), \

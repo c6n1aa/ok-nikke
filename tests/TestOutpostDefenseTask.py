@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.OutpostDefenseTask import OutpostDefenseTask
+from tests.support.offline import config
 
 
 @unittest.skipUnless(os.path.exists("ok_templates/jianmie_01.png"), "未检出歼灭截图")

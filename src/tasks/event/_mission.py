@@ -8,6 +8,7 @@ import re
 
 import cv2
 import numpy as np
+from ok.feature.Box import Box
 from ok.task.exceptions import WaitFailedException  # 入口缺失等流程断言抛出的等待失败异常。
 
 from src.tasks.event._const import (
@@ -122,12 +123,12 @@ class EventMissionMixin:
             self.log_warning("任务弹窗未切换到「成就」栏目，仅领取当前栏目")  # 记录降级原因。
             self._claim_mission_rewards()  # 只领当前页。
             return  # 结束领取。
-        self._claim_mission_rewards()  # 成就栏目：循环领到「全部领取」灰白。
+        self._claim_mission_rewards("challenge")  # 成就栏目：循环领到「全部领取」灰白。
         if self._switch_mission_tab(tabs["daily"], state) is None:  # 切回「每日任务」栏目未确认。
             self._event_pending = True
             self.log_warning("任务弹窗未切换回「每日任务」栏目，结束领取")  # 记录结束原因（成就栏目已领完）。
             return  # 结束领取。
-        self._claim_mission_rewards()  # 每日任务栏目：循环领到「全部领取」灰白。
+        self._claim_mission_rewards("daily")  # 每日任务栏目：循环领到「全部领取」灰白。
 
     def _find_mission_subtitle(self):  # 在小活动弹窗副标题区域内 OCR 识别关键词，返回匹配框或 None（弹窗就位判据）。
         box = self._optional_box(_MISSION_SUBTITLE_BOX)  # 副标题区域（coco 区域特征；缺失时无法判定）。
@@ -145,68 +146,119 @@ class EventMissionMixin:
         dark = background - float(np.percentile(gray, 2))
         return background < 125 and light > max(45, dark * 1.5)
 
-    def _mission_feedback(self, button):
+    def _mission_badge(self, role):
+        region = self._optional_box(_MISSION_ICON_BOX)
+        if region is None:
+            return None
+        if role in ("daily", "challenge"):
+            # 每日任务在左、成就在右，另一栏的红点不代表本栏仍有奖励。
+            width = region.width // 2
+            x = region.x if role == "daily" else region.x + width
+            region = Box(x, region.y, width, region.height, name=f"mission_{role}_badge")
+        return self.find_red_dot(region, use_color_fallback=False,
+                                 template_path="assets/template/common/badge.png") is not None
+
+    def _mission_snapshot(self):
+        panel = self._list_area_frame(self.box_of_screen(0.36, 0.35, 0.64, 0.81))
+        return cv2.resize(panel, (64, 48), interpolation=cv2.INTER_AREA) if panel is not None else None
+
+    def _mission_feedback(self, button, role=None):
         crop = self._list_area_frame(button)
         if crop is None:
             return "unknown", None
-        region = self._optional_box(_MISSION_ICON_BOX)
-        badge = region is not None and self.find_red_dot(region, use_color_fallback=False,
-                                                         template_path="assets/template/common/badge.png") is not None
         cleared = self.ocr(x=0.4, y=0.42, to_x=0.6, to_y=0.64,
-                           match=re.compile(r"^(?:CLEARED!?|已完成所有任务|已完成所有任務|已全部领取|已全部領取|全部领取完毕)$", re.I))
-        if cleared or (not badge and self._dim_claim_button(crop)):
+                           match=re.compile(r"^(?:CLEARED|已完成所有任[务務]|已全部[领領]取|全部领取完毕)[!！。]?$", re.I))
+        # 成就页单条任务也会出现 CLEARED，不能单凭它结束整页。
+        if role == "challenge":
+            cleared = [hit for hit in cleared if not hit.name.upper().startswith("CLEARED")]
+        if cleared or (self._dim_claim_button(crop) and not self._mission_badge(role)):
             return "inactive", None
-        panel = self._list_area_frame(self.box_of_screen(0.36, 0.35, 0.64, 0.81))
-        snapshot = cv2.resize(panel, (64, 48), interpolation=cv2.INTER_AREA) if panel is not None else None
-        return "active", snapshot
+        return "active", self._mission_snapshot()
 
-    def _claim_mission_rewards(self):
+    def _achievement_settled(self, snapshot):
+        """已出现奖励后复核成就列表。只在任务行仍可读且无单项领取入口时收尾。"""
+        if self._region_changed(snapshot, self._mission_snapshot()) or self._mission_badge("challenge") is not False:
+            return None
+        rows = self.ocr(x=0.36, y=0.34, to_x=0.64, to_y=0.84)
+        if any(re.search(r"[领領]取|CLAIM|受け取", row.name, re.I) for row in rows
+               if not re.fullmatch(r"全部[领領]取", row.name.strip())):
+            return None
+        goals = {row.name for row in rows if row.confidence >= 0.85 and re.search(r"通[关關]|完成|达成|達成", row.name)}
+        if len(goals) >= 2 and self._find_claim_all() is not None:
+            return "settled"
+        return None
+
+    def _wait_mission_claim(self):
+        rewarded = False
+
+        def close_overlay():
+            nonlocal rewarded
+            if self._close_claim_overlay(time_out=1):
+                rewarded = True
+
+        # 第一段可能只领积分，等待期间继续检查延迟出现的奖励遮罩。
+        self.wait_until(self._claim_all_claimable, time_out=_MISSION_CLAIM_SETTLE_TIMEOUT,
+                        settle_time=_MISSION_CLAIM_SETTLE, pre_action=close_overlay, raise_if_not_found=False)
+        return rewarded
+
+    def _claim_mission_rewards(self, role=""):
+        label = {"challenge": "活动成就奖励", "daily": "活动每日任务奖励"}.get(role, "活动任务奖励")
         previous = None
         unchanged = 0
-        for _ in range(_MISSION_CLAIM_MAX_CLICKS):
-            claim = self._find_claim_all()  # 弹窗底部「全部领取」文字（与签到印章同一判据文字与搜索区域）。
-            if claim is None:  # 文字消失（弹窗已被关掉或页面结构变化）。
-                self._event_pending = True
-                self.log_warning("未识别到任务弹窗「全部领取」，停止领取")  # 记录异常供排查。
-                return  # 结束领取。
-            if not self.is_feature_enabled(self._claim_button_box(claim)):  # 外扩取到按钮底色判态：灰白 = 已无可领奖励。
-                self.log_info("任务奖励已无可领取（「全部领取」为灰白态）")  # 记录结束状态。
-                return  # 结束领取。
-            state, snapshot = self._mission_feedback(self._claim_button_box(claim))
-            if state == "inactive":
-                def verify():
-                    current = self._find_claim_all()
-                    if current is None:
-                        return None
-                    return self._mission_feedback(self._claim_button_box(current))[0]
+        rewards = 0
+        last_reward = False
 
+        def verify():
+            current = self._find_claim_all()
+            if current is None:
+                return None
+            return self._mission_feedback(self._claim_button_box(current), role)[0]
+
+        for attempt in range(_MISSION_CLAIM_MAX_CLICKS + 1):
+            claim = self._find_claim_all()
+            if claim is None:
+                self.log_warning("未识别到任务弹窗「全部领取」，停止领取")
+                break
+            button = self._claim_button_box(claim)
+            if not self.is_feature_enabled(button):
+                self._report_result(label, "已完成" if rewards else "无需执行")
+                return
+            state, snapshot = self._mission_feedback(button, role)
+            if state == "inactive":
                 state = self._wait_outcome(verify, time_out=5, stable=0.6, interval=0.3)
                 if state == "inactive":
-                    self._report_result("活动任务奖励", "无需执行")
+                    self._report_result(label, "已完成" if rewards else "无需执行")
                     return
+                if state != "active":
+                    break
                 claim = self._find_claim_all()
+                if claim is not None:
+                    state, snapshot = self._mission_feedback(self._claim_button_box(claim), role)
             if state != "active" or claim is None:
-                self._event_pending = True
-                return
-            if previous is not None and snapshot is not None and not self._region_changed(previous, snapshot):
-                unchanged += 1
-                if unchanged >= 2:
-                    self._event_pending = True
-                    self.log_warning("连续两次领取后任务面板无变化，停止重复点击")
-                    return
-            else:
-                unchanged = 0
+                break
+            same = previous is not None and snapshot is not None and not self._region_changed(previous, snapshot)
+            unchanged = unchanged + 1 if same and not last_reward else 0
+            if role == "challenge" and same and rewards and (rewards >= 2 or unchanged):
+                if self._achievement_settled(snapshot):
+                    settled = self._wait_outcome(lambda image=snapshot: self._achievement_settled(image),
+                                                 time_out=3, stable=0.6, interval=0.3)
+                    if settled:
+                        self._report_result(label, "已完成")
+                        return
+                    # 复核期间列表发生变化，不能继续点击旧坐标。
+                    break
+            if unchanged >= 2:
+                self.log_warning("连续两次领取后任务面板无变化，停止重复点击")
+                break
+            if attempt == _MISSION_CLAIM_MAX_CLICKS:
+                self.log_warning(f"任务奖励领取点击达到上限 {_MISSION_CLAIM_MAX_CLICKS}，停止领取")
+                break
             previous = snapshot
-            self.click_box(claim, after_sleep=1)  # 点击全部领取（每日任务栏目为两段式：第一段领积分、第二段领奖励）。
-            self.log_info("已点击任务弹窗「全部领取」")  # 记录动作。
-            # 等待第二段就绪：轮询「全部领取」重新可领并稳定，覆盖两段式第二段晚于 click 后 1s 渲染的过渡期。
-            # 不再用 dismiss_all_popups 的恒真 clear_condition（_mission_popup_ready 全程为真，起不到等第二段的作用，
-            # 且会拉起整条弹窗清理管线）；每轮趁此清掉可能弹出的奖励遮罩（非必现）。超时静默进入下一轮，
-            # 由顶部的灰白判态兜底确认已领完。
-            self.wait_until(self._claim_all_claimable,
-                            time_out=_MISSION_CLAIM_SETTLE_TIMEOUT,
-                            settle_time=_MISSION_CLAIM_SETTLE,
-                            pre_action=lambda: self._close_claim_overlay(time_out=1),
-                            raise_if_not_found=False)
+            self.click_box(claim, after_sleep=1)
+            self.log_info(f"已点击{label}「全部领取」")
+            last_reward = self._wait_mission_claim()
+            rewards += int(last_reward)
+
         self._event_pending = True
-        self.log_warning(f"任务奖励领取点击达到上限 {_MISSION_CLAIM_MAX_CLICKS}，停止领取")  # 上限耗尽仍未收敛，记录异常。
+        self.save_failure_screenshot(label)
+        self._report_result(label, "待核实")

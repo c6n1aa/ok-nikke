@@ -64,6 +64,8 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
             self.log_info("今天已收取PASS，跳过。")  # 记录跳过原因。
             return  # 结束本次执行。
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 先就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
+            if self.config.get("PASS"):
+                self._report_result("PASS", "执行失败")
             self.log_error("未能进入游戏大厅，中止PASS收取。")  # 记录失败原因。
             return  # 结束本次执行。
         if self.config.get("PASS"):  # 开关开启时才执行 PASS 流程。

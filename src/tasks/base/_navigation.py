@@ -128,32 +128,35 @@ class NavigationMixin:
             click_feature: 点击的 coco 特征名，走 wait_click_feature（raise_if_not_found=True）。
             box: 点击的框/区域/区域特征名，走 click_box；与 click_feature 二选一。
             click: 自定义无参可调用对象；提供时忽略前两者。
-            time_out: 点击动作的等待超时（秒），即 wait_click_feature 的 time_out。
+            time_out: 查找入口、点击及确认目标界面共用的总预算（秒）。
             wait_confirm: 每次点击后等待确认的单次超时（秒）；长加载边调大它。
             retry_click: 确认未命中时原地补点的最大次数（总尝试 = 1 + retry_click）。
             after_sleep: 每次点击后的固定等待（秒）。
         """
 
-        def _click_once():  # 单次点击动作：三种形态之一。
+        if click is None and click_feature is None and box is None:
+            raise ValueError("transition 需要提供 click_feature/box/click 之一")
+
+        deadline = time.monotonic() + time_out
+        fixed_delay = max(0, after_sleep) if click is None else 0  # 自定义回调自行控制等待。
+        for attempt in range(1 + max(0, retry_click)):
+            click_budget = deadline - time.monotonic() - fixed_delay
+            if click_budget <= 0 or wait_confirm <= 0:
+                break
             if click is not None:  # 自定义点击。
                 click()
             elif click_feature is not None:  # coco 特征入口。
-                self.wait_click_feature(click_feature, time_out=time_out,
+                self.wait_click_feature(click_feature, time_out=click_budget,
                                         raise_if_not_found=True, after_sleep=after_sleep)
-            elif box is not None:  # 框/区域入口。
+            else:  # 框/区域入口。
                 self.click_box(box, after_sleep=after_sleep)
-            else:
-                raise ValueError("transition 需要提供 click_feature/box/click 之一")
 
-        deadline = time.time() + time_out  # 整个转换的总预算。
-        for attempt in range(1 + max(0, retry_click)):  # 首次点击 + 至多 retry_click 次补点。
-            if attempt > 0 and time.time() >= deadline:  # 总超时后不再补点。
+            confirm_budget = min(wait_confirm, deadline - time.monotonic())
+            if confirm_budget <= 0:  # 框架 time_out=0 会启用默认超时。
                 break
-            _click_once()
-            remain = max(1, int(deadline - time.time()))  # 确认等待不超过总预算剩余。
-            if self.wait_screen(to_screen, time_out=min(wait_confirm, remain)):
+            if self.wait_screen(to_screen, time_out=confirm_budget):
                 return True  # 已进入目标界面。
-            self.log_info(f"transition: {to_screen} 未确认（第 {attempt + 1} 次尝试），原地重试。")
+            self.log_info(f"transition: {to_screen} 未确认（第 {attempt + 1} 次尝试）。")
         self.save_failure_screenshot(to_screen)  # 重试耗尽，保存失败现场截图。
         current = self.current_screen()  # 识别当前界面作为异常上下文。
         self.log_warning(f"界面转换失败: 目标 {to_screen}，当前 {current}")  # 记录失败。
@@ -246,6 +249,8 @@ class NavigationMixin:
         """
         try:
             self.next_frame()  # 刷新一帧后再判断，避免用到异常前的旧帧。
+        except TaskDisabledException:
+            raise
         except Exception as e:  # 无可用帧时忽略。
             self.log_warning(f"recover next_frame failed: {e}")  # 记录帧刷新失败。
         try:
@@ -309,5 +314,7 @@ class NavigationMixin:
         """保存失败现场截图到 screenshots/failure/，复用框架截图能力。"""
         try:  # 截图失败不应影响主流程。
             self.screenshot(name=f"failure/{tag}")  # 按失败步骤命名截图。
+        except TaskDisabledException:
+            raise
         except Exception as e:  # 截图异常。
             self.log_warning(f"save_failure_screenshot failed: {e}")  # 记录截图失败原因。

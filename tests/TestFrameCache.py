@@ -1,11 +1,13 @@
 import unittest
+import weakref
 from unittest.mock import PropertyMock, patch
 
+import numpy as np
 from ok.feature.Box import Box
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.HarvestTask import HarvestTask
+from tests.support.offline import config
 
 
 def _fake_box(name):
@@ -52,6 +54,54 @@ class TestFrameCache(TaskTestCase):
             self.assertFalse(self.task.is_screen("空页"))
             self.assertFalse(self.task.is_screen("空页"))
         self.assertEqual(1, find_mock.call_count)
+
+    def test_implicit_frame_change_releases_other_keys_and_recomputes_misses(self):
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+        old = weakref.ref(frame)
+        hit = _fake_box("ark")
+        with patch.object(type(self.task), "frame", new_callable=PropertyMock, side_effect=lambda: frame), \
+                patch.object(self.task, "find_one", side_effect=[None, hit]) as find_mock, \
+                patch.object(self.task, "ocr", side_effect=[[], [hit]]) as ocr_mock:
+            self.assertIsNone(self.task._find_feature_cached("ark"))
+            self.assertEqual([], self.task._region_ocr_cached("title", None))
+            frame = frame.copy()  # 执行器内部换帧，不经过任务的 next_frame。
+            self.task._cache_put("other", None)
+            self.assertIsNone(old())
+            self.assertIs(hit, self.task._find_feature_cached("ark"))
+            self.assertIs(hit, self.task._find_feature_cached("ark"))
+            self.assertEqual([hit], self.task._region_ocr_cached("title", None))
+            self.assertEqual([hit], self.task._region_ocr_cached("title", None))
+        self.assertEqual(2, find_mock.call_count)
+        self.assertEqual(2, ocr_mock.call_count)
+
+    def test_cache_read_after_implicit_change_invalidates_all_keys(self):
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+        with patch.object(type(self.task), "frame", new_callable=PropertyMock, side_effect=lambda: frame):
+            self.task._cache_put("one", 1)
+            self.task._cache_put("two", 2)
+            frame = frame.copy()
+            self.task._cache_get("one")
+            self.assertFalse(self.task._screen_cache)
+
+    def test_explicit_frame_change_releases_old_frame(self):
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+        old = weakref.ref(frame)
+        with patch.object(type(self.task), "frame", new_callable=PropertyMock, side_effect=lambda: frame):
+            self.task._cache_put("one", 1)
+        frame = None
+        self.set_image('tests/images/main.png')
+        self.assertIsNone(old())
+        self.assertFalse(self.task._screen_cache)
+
+    def test_idle_cache_does_not_hold_a_released_frame(self):
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+        old = weakref.ref(frame)
+        with patch.object(type(self.task), "frame", new_callable=PropertyMock, side_effect=lambda: frame):
+            self.task._cache_put("one", 1)
+            frame = None
+            self.assertIsNone(old())
+            self.task._cache_put("two", 2)
+            self.assertFalse(self.task._screen_cache)
 
     def test_ocr_region_shared_across_keyword_sets(self):
         # 同帧同区域的标题 OCR 只跑一次，两个界面的关键词集各自比对同一次结果。

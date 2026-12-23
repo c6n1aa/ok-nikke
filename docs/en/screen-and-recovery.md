@@ -108,7 +108,8 @@ The correct unit is the **entry method**: a sub-flow that starts from the lobby 
 ## Long Waits & the Interrupt Sentinel
 
 - For auto-battle completion, use `wait_battle_finish(time_out=240, check_interval=3, settle_time=2)`: throttled polling, detect-only; victory is detected by OCR of the ESC text within the `box_battle_finish_text` region, with `battle_finish_statistics` inside `box_battle_finish_bottom_right` as fallback; once stable it returns `("success", text_box)` (the clickable box is uniformly the `box_battle_finish_text` region) / `("failed", back)` / `(None, None)`, and follow-up actions belong to the caller. Never busy-poll long battle waits with `wait_feature`/`wait_ocr`.
-- Interrupt sentinel: on every poll `wait_battle_finish` first checks `INTERRUPTS["features"]` from `src/screens.py`; a hit raises `InterruptedByDialogException` (subclass of `WaitFailedException`, `try_step`-compatible). An empty list = inactive, zero overhead.
+- On each poll, `wait_battle_finish` checks the features and screens listed in `INTERRUPTS` in `src/screens.py`. A match saves a screenshot and raises `InterruptedByDialogException` for `try_step` to handle.
+- The battle sync error detector checks for a white dialog background before reading the message with OCR. Recovery checks the message again on a fresh frame and clicks only if it finds exactly one high-confidence confirmation button below it.
 - When you encounter a disconnect/maintenance/login-expired dialog on device: annotate it into coco -> add the feature name to `INTERRUPTS["features"]` -> add a case in `tests/TestBattleWait.py`.
 
 ## Popups & Transient Sub-Screens

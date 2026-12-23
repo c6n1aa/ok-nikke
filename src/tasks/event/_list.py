@@ -77,11 +77,13 @@ class EventListMixin:
             self._current_event = None  # 处理结束清除上下文，避免下次重入定位到错误活动。
             self._event_identity = None  # 同步清除身份，避免后续流程误用别的活动的身份。
             self._identity_authoritative = False
+        label = f"活动 {identity}"
         if not entered or self._event_pending:
-            self._report_result(f"活动 {identity}", "待核实")
+            self._report_result(label, "待核实")
         else:
             self.mark_done(event_done_key(identity), "day")
-            self._report_result(f"活动 {identity}", "已完成")
+            self._resolve_issue(label)
+            self._report_result(label, "已完成")
         if not self._recover_to_lobby():  # 活动页返回键直接回大厅，此处确认已回大厅。
             raise WaitFailedException("活动处理结束未回到大厅")  # 抛异常由 try_step 恢复。
 
@@ -96,12 +98,15 @@ class EventListMixin:
         self.transition("event_list_page", box=entry, wait_confirm=10, after_sleep=5)  # 点击入口并确认进入列表页。
 
     def _pending_events(self, refresh=True):  # 待处理剧情活动快照：本地读快照；快照缺失/过期时按 refresh 决定是否联网刷新。
+        events, _ = self._events_with_snapshot(refresh)
+        return events
+
+    def _events_with_snapshot(self, refresh):
         snapshot = event_calendar.load_snapshot()  # 应用启动已在后台静默刷新，纯本地读。
         if refresh and (snapshot is None or not snapshot.is_fresh()):  # 无快照或已过新鲜期（30 分钟 / 跨过官方时区 05:00 刷新），且允许联网。
             snapshot = event_calendar.refresh()  # 刷新（内部含保底包兜底，不抛异常）。
-        if snapshot is None:  # 不联网且没有本地快照（首次运行且离线）。
-            return []  # 无本地数据即无待处理活动。
-        return list(snapshot.pick_events(2))  # 按 start_time 倒序取最新 2 个未过期剧情活动（end_time=0 视为未知保留）。
+        events = list(snapshot.pick_events(2)) if snapshot is not None else []
+        return events, snapshot
 
     def _find_event_row(self, event):  # 用官方活动图在列表内 banner 匹配定位该活动所在行，返回行 Box 或 None。
         path = event_calendar.local_banner_path(event.key, event.url)  # 本地活动图路径（cache -> 保底包，纯本地）。

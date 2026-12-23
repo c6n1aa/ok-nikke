@@ -4,8 +4,8 @@ from unittest.mock import patch  # mock 模块，用于替换耗时/副作用方
 
 from ok.test.TaskTestCase import TaskTestCase  # 导入测试基类。
 
-from src.config import config  # 导入项目配置（含 feature_set 与模板配置）。
 from src.tasks.DailyTask import DailyTask  # 导入待测任务类（继承 NikkeBaseTask）。
+from tests.support.offline import config
 
 
 class TestRupeeFlashSalePopup(TaskTestCase):
@@ -85,12 +85,15 @@ class TestRupeeFlashSalePopup(TaskTestCase):
         """无模板弹窗命中时，遮罩 OCR 关键词均为正则（部分匹配），且覆盖领奖/任意处两类提示文本。"""
         mask = self._box(name='mask')  # 模拟遮罩按钮命中框。
 
-        with patch.object(self.task, '_close_rupee_flash_sale_popup', return_value=False), \
+        with patch.object(self.task, '_battle_sync_error_visible', return_value=False), \
+                patch.object(self.task, '_confirm_server_select', return_value=False), \
+                patch.object(self.task, '_close_rupee_flash_sale_popup', return_value=False), \
                 patch.object(self.task, '_close_notice_popup', return_value=False), \
                 patch.object(self.task, 'ocr', return_value=[mask]) as ocr_mock, \
-                patch.object(self.task, 'click_box'), \
+                patch.object(self.task, 'click_box') as click_mock, \
                 patch.object(self.task, 'sleep'):
             self.assertTrue(self.task._try_close_one_popup())  # 遮罩被点击关闭。
+        click_mock.assert_called_once_with(mask, after_sleep=1)
         match = ocr_mock.call_args.kwargs['match']  # 读取传给 OCR 的关键词列表。
         self.assertTrue(all(isinstance(p, re.Pattern) for p in match))  # 全部关键词均为正则（部分匹配，兼容 OCR 拆框/噪声）。
         self.assertTrue(any(p.search("点击领取奖励") for p in match))  # 原有领奖遮罩关键词保留。

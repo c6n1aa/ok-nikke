@@ -7,8 +7,8 @@ from unittest.mock import patch
 from ok.test.TaskTestCase import TaskTestCase
 
 from src import game_time
-from src.config import config
 from src.tasks.HarvestTask import HarvestTask
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')  # 临时任务配置目录（已 gitignore）。
 

@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 from ok import og
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src import event_calendar
-from src.config import config
+from src import event_calendar, game_time
 from src.tasks.ArkTask import ArkTask
 from src.tasks.RaidTask import RaidTask, _format_local_time
 from tests.support.asserts import assert_any_call_semantic, assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -132,6 +132,34 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
         # 日志时间带运行机器的本地偏移（不是官方时区 UTC+9 的偏移）：本机不是 UTC+9 时能立刻暴露回归。
         self.assertTrue(_format_local_time(0).endswith(datetime.datetime.now().astimezone().strftime('%z')))
 
+    def test_lobby_failure_only_reported_for_pending_raid_not_known_closed(self):
+        now = int(time.time())
+        closed = self._item('CooperationEvent', now - 7200, now - 3600)
+        opened = self._item('SoloRaid', now - 3600, now + 3600)
+        for case, events, fetched_at, solo_enabled, solo_done, expected in (
+            ("已结束或无条目", [closed], now, True, False, {}),
+            ("仅未启用项开放", [closed, opened], now, False, False, {}),
+            ("仅已完成项开放", [closed, opened], now, True, True, {}),
+            ("有待执行项开放", [closed, opened], now, True, False, {"Raid": "执行失败"}),
+            ("缓存已失效", [closed], 1, True, False, {"Raid": "执行失败"}),
+        ):
+            self.task.config["个人突袭"] = solo_enabled
+            self.task.clear_done_all()
+            if solo_done:
+                self.task.mark_done("solo_raid")
+            load, refresh = self._gate({'raid': events}, fetched_at=fetched_at)
+            with self.subTest(case=case), load, refresh, self.task._collect_issues() as issues, \
+                    patch.object(self.task, "ensure_screen", return_value=False) as lobby, \
+                    patch.object(self.task, "_do_coop") as coop, \
+                    patch.object(self.task, "_do_solo_raid") as solo, \
+                    patch.object(self.task, "mark_done") as mark:
+                self.task.run()
+                self.assertEqual(expected, issues)
+                lobby.assert_called_once_with("lobby", raise_on_fail=False)
+                coop.assert_not_called()
+                solo.assert_not_called()
+                mark.assert_not_called()
+
     def test_coop_skipped_when_calendar_ended(self):
         now = int(time.time())
         load, refresh = self._gate({'raid': [self._item('CooperationEvent', now - 7200, now - 3600)]})
@@ -215,9 +243,53 @@ class TestRaidTaskRun(_DebugOffTestCase):
         self.task.clear_done_all()
         self.task.config["协同作战"] = True
         self.task.config["个人突袭"] = True
+
+    def test_completion_follows_enabled_modes_and_day_boundary(self):
+        before = datetime.datetime(2026, 12, 20, 4, 59, tzinfo=game_time.GAME_TZ)
+        with patch.object(self.task, "_now_game", return_value=before) as now:
+            self.task.config["个人突袭"] = False
+            self.task.mark_done("coop")
+            self.assertTrue(self.task.is_completed())
+            self.task.config["个人突袭"] = True
+            self.assertFalse(self.task.is_completed())
+            self.task.config["协同作战"] = False
+            self.task.mark_done("solo_raid")
+            self.assertTrue(self.task.is_completed())
+            with patch.object(self.task, "_in_debug", return_value=True):
+                self.assertFalse(self.task.is_completed())
+            now.return_value = before + datetime.timedelta(minutes=1)
+            self.assertFalse(self.task.is_completed())
+            self.task.mark_done("solo_raid")
+            self.assertTrue(self.task.is_completed())
+            self.task.clear_done_all()
+            self.assertFalse(self.task.is_completed())
+
+    def test_no_pending_raid_skips_navigation_on_lobby_and_does_not_report_failure(self):
+        self.task.config["个人突袭"] = False
+        self.task.mark_done("coop")
+        for enabled in (False, True):
+            self.task.config["协同作战"] = enabled
+            self.assertEqual(enabled, self.task.is_completed())
+            for on_lobby in (False, True):
+                with self.subTest(enabled=enabled, on_lobby=on_lobby), self.task._collect_issues() as issues, \
+                        patch.object(self.task, "is_screen", return_value=on_lobby), \
+                        patch.object(self.task, "ensure_screen", return_value=False) as ensure, \
+                        patch.object(self.task, "_do_coop") as coop, \
+                        patch.object(self.task, "_do_solo_raid") as solo:
+                    self.task.run()
+                    if on_lobby:
+                        ensure.assert_not_called()
+                    else:
+                        ensure.assert_called_once_with("lobby", raise_on_fail=False)
+                    self.assertEqual({}, issues)
+                    coop.assert_not_called()
+                    solo.assert_not_called()
+
     def test_abort_when_lobby_not_found(self):
-        with patch.object(self.task, "ensure_screen", return_value=False), patch.object(self.task, "_do_coop_flow", side_effect=AssertionError("不应执行")):
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=False), \
+                patch.object(self.task, "_do_coop_flow", side_effect=AssertionError("不应执行")):
             self.task.run()
+        self.assertEqual({"Raid": "执行失败"}, issues)
         self.assertFalse(self.task.is_done("coop", "day"))
         self.assertFalse(self.task.is_done("solo_raid", "day"))
     def test_runs_both_subflows_and_marks_done(self):
@@ -237,6 +309,54 @@ class TestRaidTaskRun(_DebugOffTestCase):
         with patch.object(self.task, "ensure_screen", return_value=True), patch.object(self.task, "try_step", side_effect=lambda fn, **kw: (fn(), True)[1]), patch.object(self.task, "_do_coop_flow", side_effect=lambda: order.append("coop")), patch.object(self.task, "_do_solo_raid_flow", side_effect=lambda: order.append("solo")):
             self.task.run()
         self.assertEqual(["coop", "solo"], order)
+
+    def test_stop_during_coop_color_check_skips_ocr_and_later_actions(self):
+        stopped = TaskDisabledException()
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "get_box_by_name", return_value=_fake_box("box_coop_feature")), \
+                patch.object(self.task, "is_feature_enabled", side_effect=stopped), \
+                patch.object(self.task, "ocr", return_value=[_fake_box("0/3")]) as ocr, \
+                patch.object(self.task, "_try_return_to_lobby") as home, \
+                patch.object(self.task, "_do_solo_raid") as solo, \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "mark_done") as mark:
+            with self.assertRaises(TaskDisabledException) as ctx:
+                self.task.run()
+        self.assertIs(ctx.exception, stopped)
+        for action in (ocr, home, solo, click, mark):
+            action.assert_not_called()
+
+    def test_stop_during_solo_result_check_keeps_earlier_coop_completion(self):
+        stopped = TaskDisabledException()
+        self.task.mark_done("coop", "day")
+        with patch.object(self.task, "ensure_screen", side_effect=[True, WaitFailedException("未进入个人突袭")]), \
+                patch.object(self.task, "next_frame", side_effect=stopped), \
+                patch.object(self.task, "find_one", return_value=_fake_box("solo_raid_result")) as find, \
+                patch.object(self.task, "click_relative") as click, \
+                patch.object(self.task, "_try_return_to_lobby") as home, \
+                patch.object(self.task, "_recover_to_lobby") as recover, \
+                patch.object(self.task, "mark_done") as mark:
+            with self.assertRaises(TaskDisabledException) as ctx:
+                self.task.run()
+        self.assertIs(ctx.exception, stopped)
+        for action in (find, click, home, recover, mark):
+            action.assert_not_called()
+        self.assertTrue(self.task.is_done("coop", "day"))
+        self.assertFalse(self.task.is_done("solo_raid", "day"))
+
+    def test_coop_detection_and_home_errors_keep_ocr_fallback(self):
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
+                patch.object(self.task, "is_feature_enabled", side_effect=ValueError("无法判色")), \
+                patch.object(self.task, "ocr", return_value=[_fake_box("0/3")]) as ocr, \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "wait_for_lobby", side_effect=ValueError("无帧")) as lobby, \
+                patch.object(self.task, "click_box") as click:
+            self.task._do_coop()
+        ocr.assert_called_once()
+        lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        click.assert_not_called()
+        self.assertTrue(self.task.is_done("coop", "day"))
 
 def _ws_ensure_then_confirm():
     """wait_screen 的 side_effect 工厂：ensure_screen 的两轮就位等待返回 False（驱动一次完整导航），其后所有界面确认恒返回 True。"""
@@ -427,6 +547,34 @@ class TestDailyTaskRaidIntegration(_DebugOffTestCase):
     task: RaidTask
 
     config = config
+
+    def test_stop_during_coop_return_aborts_daily_without_notification(self):
+        from src.tasks.DailyTask import DailyTask
+
+        daily = DailyTask(og.executor, None)
+        stopped = TaskDisabledException()
+        with patch.object(daily, "config", {"Raid": True}), \
+                patch.object(daily, "ensure_screen", return_value=True), \
+                patch.object(daily, "run_task_by_class", side_effect=lambda cls: self.task.run()) as run, \
+                patch.object(daily, "_daily_end_flow") as finish, \
+                patch.object(daily, "log_info") as log, \
+                patch.object(self.task, "config", {"协同作战": True, "个人突袭": True}), \
+                patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_is_coop_finished", return_value=True), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "wait_for_lobby", side_effect=stopped) as lobby, \
+                patch.object(self.task, "_do_solo_raid") as solo, \
+                patch.object(self.task, "_recover_to_lobby") as recover, \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "mark_done") as mark:
+            with self.assertRaises(TaskDisabledException) as ctx:
+                daily.run()
+        self.assertIs(ctx.exception, stopped)
+        run.assert_called_once_with(RaidTask)
+        lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        for action in (finish, solo, recover, click, mark):
+            action.assert_not_called()
+        self.assertFalse(any(c.kwargs.get("notify") for c in log.call_args_list))
 
     def test_daily_runs_raid_subtask(self):
         from ok.test import ok

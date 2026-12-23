@@ -11,8 +11,8 @@ from ok.ui.qt.tasks.ModifyListItem import ModifyListItem
 from PySide6.QtGui import QFontMetrics
 from qfluentwidgets import PushButton
 
-from src.config import config
 from src.tasks.MyOneTimeTask import MyOneTimeTask
+from tests.support.offline import config
 
 
 class TestMyOneTimeTask(TaskTestCase):

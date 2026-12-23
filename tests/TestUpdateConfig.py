@@ -11,9 +11,11 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -41,6 +43,14 @@ class TestUpdateConfigIO(unittest.TestCase):
             loaded = update_config.load(folder)
         self.assertEqual(loaded['channel'], 'cnb')
         self.assertEqual(loaded['pip_index'], 'https://mirror/simple')
+
+    def test_save_failure_preserves_previous_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(update_config.save({'channel': 'github'}, folder))
+            with patch.object(os, 'replace', side_effect=OSError('locked')):
+                self.assertFalse(update_config.save({'channel': 'cnb'}, folder))
+            self.assertEqual('github', update_config.load(folder)['channel'])
+            self.assertEqual(['update.json'], os.listdir(Path(folder) / 'configs'))
 
     def test_invalid_channel_is_normalized(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -128,6 +138,79 @@ class TestCommandsAndParsing(unittest.TestCase):
         tags = update_config.parse_tags(json.dumps(list(range(100))))
         self.assertEqual(len(tags), update_config.MAX_TAGS)
         self.assertTrue(all(isinstance(tag, str) for tag in tags))
+
+    def test_query_distinguishes_empty_list_failures_and_invalid_responses(self):
+        cases = [
+            (0, b'[]', b'', [], ''),
+            (0, b'["v1.0.0"]', b'', ['v1.0.0'], ''),
+            (1, b'[]', '未找到 Git'.encode(), [], '未找到 Git'),
+            (1, b'', b'offline', [], 'offline'),
+            (0, b'invalid\n[]', b'', [], '格式'),
+            (0, b'', b'', [], '格式'),
+            (0, b'{}', b'', [], '格式'),
+            (0, b'[null]', b'', [], '格式'),
+            (0, b'["\xff"]', b'', [], '格式'),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'update.py').touch()
+            for code, out, err, expected, reason in cases:
+                with self.subTest(code=code, out=out), patch.object(subprocess, 'run') as run:
+                    run.return_value = subprocess.CompletedProcess([], code, out, err)
+                    tags, error = update_config.list_remote_tags(folder)
+                    self.assertEqual(expected, tags)
+                    if reason:
+                        self.assertIn(reason, error)
+                    else:
+                        self.assertEqual('', error)
+
+
+class TestUpdateSourceChanges(unittest.TestCase):
+    def setUp(self):
+        from src.ui.UpdateCard import NikkeUpdateCard
+
+        self.card = MagicMock(spec=NikkeUpdateCard)
+        self.card.config = dict(update_config.DEFAULT_UPDATE_CONFIG)
+        self.card.tags = ['v1.2.0']
+        self.card.channel_combo = MagicMock()
+        self.card.pip_combo = MagicMock()
+        self.card.version_combo = MagicMock()
+        self.card.update_button = MagicMock()
+        self.card.update_available_changed = MagicMock()
+        self.card.current_version = 'v1.0.0'
+        for name in ('_channel_changed', '_pip_changed', '_save_option', '_clear_versions', '_apply_tags'):
+            setattr(self.card, name, getattr(NikkeUpdateCard, name).__get__(self.card))
+
+    def test_change_channel_requires_new_query(self):
+        with patch.object(update_config, 'save', return_value=True):
+            self.card._channel_changed(1)
+        self.assertEqual('github', self.card.config['channel'])
+        self.assertEqual([], self.card.tags)
+        self.card.version_combo.clear.assert_called_once()
+        self.card.update_button.setEnabled.assert_called_with(False)
+        self.card.update_available_changed.emit.assert_called_once_with(False)
+        self.card._set_notes.assert_called_once_with('')
+
+    def test_save_failure_restores_options_without_discarding_versions(self):
+        with patch.object(update_config, 'save', return_value=False):
+            self.card._channel_changed(1)
+            self.card._pip_changed(1)
+        self.assertEqual(self.card.config, update_config.DEFAULT_UPDATE_CONFIG)
+        self.assertEqual(['v1.2.0'], self.card.tags)
+        self.card.channel_combo.setCurrentIndex.assert_called_once_with(0)
+        self.card.pip_combo.setCurrentIndex.assert_called_once_with(0)
+        self.assertIn('写入失败', self.card._set_status.call_args.args[0])
+
+    def test_query_status_distinguishes_failure_empty_and_current_version(self):
+        for tags, error, message in (
+            ([], '网络不可达', '检查更新失败：网络不可达'),
+            ([], '', '未获取到任何正式版本'),
+            (['v1.2.0-beta.1'], '', '未获取到任何正式版本'),
+            (['v1.0.0'], '', '已是最新版本'),
+        ):
+            with self.subTest(tags=tags, error=error):
+                self.card._apply_tags((tags, error))
+                self.card._set_status.assert_called_with(message)
+                self.card.update_available_changed.emit.assert_called_with(False)
 
 
 class TestVersionCompare(unittest.TestCase):
@@ -322,14 +405,62 @@ class TestStartUpdate(unittest.TestCase):
 
     def test_start_update_opens_a_console(self):
         """更新子进程必须带 CREATE_NEW_CONSOLE，否则用户看不到任何进度（只有应用消失）。"""
-        from unittest.mock import patch
-        with patch('src.update_config.subprocess.Popen') as popen:
-            update_config.start_update('v9.9.9', root=ROOT, wait_pid=1234)
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'Popen') as popen, \
+                patch.object(update_config._update, 'update_target_error', return_value='') as check:
+            Path(folder, 'update.py').touch()
+            update_config.start_update('v9.9.9', root=folder, wait_pid=1234)
+            check.assert_called_once_with(folder)
         command = popen.call_args.args[0]
         self.assertEqual('v9.9.9', command[command.index('--target') + 1])
         self.assertEqual('1234', command[command.index('--wait-pid') + 1])
         self.assertEqual(update_config.CREATE_NEW_CONSOLE, popen.call_args.kwargs['creationflags'])
-        self.assertEqual(ROOT, popen.call_args.kwargs['cwd'])
+        self.assertEqual(folder, popen.call_args.kwargs['cwd'])
+
+    def test_source_directory_can_check_versions_but_cannot_start_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'update.py').touch()
+            with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'["v1.0.0"]')):
+                self.assertEqual((['v1.0.0'], ''), update_config.list_remote_tags(folder))
+            with patch.object(subprocess, 'Popen') as popen, self.assertRaisesRegex(RuntimeError, '开发环境|版本'):
+                update_config.start_update('v1.0.0', root=folder)
+            popen.assert_not_called()
+
+    def test_guard_failure_restores_ui_without_quitting(self):
+        from src.ui import UpdateCard
+
+        card = MagicMock()
+        card.current_version = 'dev'
+        card._busy = False
+        card.version_combo.currentIndex.return_value = 0
+        card.version_combo.currentText.return_value = 'v1.0.0'
+        card._update_started.emit.side_effect = lambda target, error: (
+            UpdateCard.NikkeUpdateCard._on_update_started(card, target, error))
+        with patch.object(UpdateCard, 'MessageBox') as dialog, patch.object(UpdateCard, 'logger'), \
+                patch.object(UpdateCard, 'communicate') as events, patch.object(UpdateCard, 'QTimer') as timer, \
+                patch.object(UpdateCard.threading, 'Thread') as thread, \
+                patch.object(update_config, 'start_update', side_effect=RuntimeError('检测到本地修改')) as start:
+            dialog.return_value.exec.return_value = True
+            UpdateCard.NikkeUpdateCard.update_to_selected_version(card)
+            thread.return_value.start.assert_called_once()
+            thread.call_args.kwargs['target']()
+            start.assert_called_once_with('v1.0.0', wait_pid=os.getpid())
+            events.quit.emit.assert_not_called()
+            timer.singleShot.assert_not_called()
+            card._set_busy.assert_called_with(False)
+            card._selection_changed.assert_called_once()
+            self.assertIn('本地修改', card._set_status.call_args.args[0])
+
+    def test_successful_start_requests_quit_for_both_directions(self):
+        from src.ui import UpdateCard
+
+        for tag, action in (('v1.2.0', '更新'), ('v1.0.0', '降级')):
+            with self.subTest(tag=tag), patch.object(UpdateCard, 'communicate') as events, \
+                    patch.object(UpdateCard, 'QTimer') as timer, patch.object(UpdateCard, 'logger'):
+                card = MagicMock(current_version='v1.1.0')
+                UpdateCard.NikkeUpdateCard._on_update_started(card, tag, '')
+                events.quit.emit.assert_called_once_with()
+                self.assertEqual(timer.singleShot.call_args.args[0], UpdateCard.GRACEFUL_EXIT_MS)
+                self.assertIn(action, card._set_status.call_args.args[0])
 
 
 class TestAboutUpdatePatch(unittest.TestCase):
@@ -342,7 +473,8 @@ class TestAboutUpdatePatch(unittest.TestCase):
         from src.ui.UpdateCard import NikkeUpdateCard
 
         original_changelog = ChangeLogView
-        about_update.apply()
+        with patch.object(about_update, 'pending_version_change', return_value=None):
+            about_update.apply()
 
         self.assertIs(about_tab_module.UpdateCard, NikkeUpdateCard)
         self.assertIs(main_window_module.get_startup_version_change,

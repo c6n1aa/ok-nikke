@@ -1,14 +1,14 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.screens import _keyword
 from src.tasks.RecruitTask import RecruitTask
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -70,9 +70,10 @@ class TestRecruitTask(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("recruit", "day"))
 
     def test_run_aborts_when_lobby_not_reachable(self):
-        with patch.object(self.task, "ensure_screen", return_value=False), \
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=False), \
                 patch.object(self.task, "transition", side_effect=AssertionError("未就位大厅时不应进入招募界面")):
             self.task.run()
+        self.assertEqual({"招募": "执行失败"}, issues)
         self.assertFalse(self.task.is_done("recruit", "day"))
 
     def test_run_skips_when_flow_fails(self):
@@ -81,6 +82,109 @@ class TestRecruitTask(_DebugOffTestCase):
                 patch.object(self.task, "_do_recruit", side_effect=AssertionError("try_step 返回 False 时不应执行流程")):
             self.task.run()
         self.assertFalse(self.task.is_done("recruit", "day"))
+
+    def _stub_retry_flow(self, *, social=True, discount=False):
+        self.task.config["活动免费招募"] = False
+        self.task.config["友情点招募"] = social
+        self.task.config["折扣普通招募"] = discount
+        for name in ("sleep", "save_failure_screenshot", "transition", "wait_click_feature", "log_error"):
+            self.enterContext(patch.object(self.task, name))
+        self.enterContext(patch.object(self.task, "ensure_screen", return_value=True))
+        self.recover = self.enterContext(patch.object(self.task, "_recover_to_lobby", return_value=True))
+        self.lobby = self.enterContext(patch.object(self.task, "wait_for_lobby", return_value=True))
+        self.entry = self.enterContext(patch.object(self.task, "_find_recruit_entry", return_value="入口"))
+        self.confirm = self.enterContext(patch.object(self.task, "wait_feature", return_value="确认消费"))
+        self.click = self.enterContext(patch.object(self.task, "click_box"))
+        self.result = self.enterContext(patch.object(self.task, "_click_recruit_result"))
+
+    def test_confirmed_recruits_not_repeated_after_lobby_failure(self):
+        self._stub_retry_flow(discount=True)
+        self.lobby.side_effect = [False, True]
+        with self.task._collect_issues() as issues:
+            self.task.run()
+        self.assertEqual([call("入口", after_sleep=3), call("入口", after_sleep=3),
+                          call("确认消费", after_sleep=1)], self.click.call_args_list)
+        self.assertEqual(2, self.result.call_count)
+        self.lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        self.recover.assert_called_once_with()
+        self.assertTrue(self.task.is_done("recruit"))
+        self.assertFalse(issues)
+
+    def test_social_timeout_blocks_resubmission_and_discount(self):
+        self._stub_retry_flow(discount=True)
+        self.result.side_effect = WaitFailedException("未核实")
+        with self.task._collect_issues() as issues:
+            self.task.run()
+        self.click.assert_called_once_with("入口", after_sleep=3)
+        self.confirm.assert_not_called()
+        self.assertEqual({"招募": "待核实"}, issues)
+        self.assertFalse(self.task.is_done("recruit"))
+        self.lobby.assert_not_called()
+
+    def test_unknown_discount_click_stops_even_when_recovery_fails(self):
+        self._stub_retry_flow(social=False, discount=True)
+        self.click.side_effect = [None, WaitFailedException("已发送，结果未知")]
+        self.recover.return_value = False
+        with self.task._collect_issues() as issues:
+            self.task.run()
+        self.confirm.assert_called_once_with("recruit_ordinary_confirm", time_out=10, raise_if_not_found=True)
+        self.assertEqual(2, self.click.call_count)
+        self.assertEqual({"招募": "待核实"}, issues)
+        self.assertFalse(self.task.is_done("recruit"))
+        self.lobby.assert_not_called()
+
+    def test_missing_discount_confirmation_can_retry_without_repeating_social(self):
+        self._stub_retry_flow(discount=True)
+        self.confirm.side_effect = [WaitFailedException("尚未提交"), "确认消费"]
+        self.task.run()
+        self.assertEqual([call("recruit_social_point_single"), call("recruit_ordinary_150"),
+                          call("recruit_ordinary_150")], self.entry.call_args_list)
+        self.assertEqual(1, self.click.call_args_list.count(call("确认消费", after_sleep=1)))
+        self.lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        self.assertTrue(self.task.is_done("recruit"))
+
+    def test_stop_during_submission_propagates_without_recovery(self):
+        self._stub_retry_flow()
+        self.click.side_effect = TaskDisabledException()
+        with self.assertRaises(TaskDisabledException):
+            self.task.run()
+        self.recover.assert_not_called()
+        self.lobby.assert_not_called()
+        self.assertFalse(self.task.is_done("recruit"))
+
+    def test_free_recruit_limit_shared_across_recovery(self):
+        self._stub_retry_flow(social=False)
+        self.task.config["活动免费招募"] = True
+        entries = ["免费"] * 4 + [WaitFailedException("换页失败")] + ["免费"] * 5
+        with patch.object(self.task, "_find_free_recruit_entry", side_effect=entries) as find:
+            self.task.run()
+        self.assertEqual(6, find.call_count)
+        self.assertEqual([call("免费", after_sleep=3)] * 5, self.click.call_args_list)
+        self.recover.assert_called_once_with()
+        self.lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        self.assertTrue(self.task.is_done("recruit"))
+
+    def test_no_recruit_issue_when_all_disabled_and_entry_unavailable(self):
+        self._stub_retry_flow(social=False)
+        with self.task._collect_issues() as issues, \
+                patch.object(self.task, "transition", side_effect=WaitFailedException("未打开入口")):
+            self.task.run()
+        self.assertFalse(issues)
+        self.click.assert_not_called()
+        self.lobby.assert_not_called()
+
+    def test_unconfirmed_recruit_is_not_persisted_across_runs(self):
+        self._stub_retry_flow()
+        self.result.side_effect = [WaitFailedException("未核实"), None]
+        with self.task._collect_issues() as first:
+            self.task.run()
+        self.assertEqual({"招募": "待核实"}, first)
+        with self.task._collect_issues() as second:
+            self.task.run()
+        self.assertFalse(second)
+        self.assertEqual(2, self.click.call_count)
+        self.lobby.assert_called_once_with(time_out=10, raise_if_not_found=False)
+        self.assertTrue(self.task.is_done("recruit"))
 
     def test_full_success_flow(self):
         # 友情点招募成功路径：进界面→点单抽→跳过动画→点确定→返回大厅。
@@ -145,6 +249,7 @@ class TestRecruitTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_screen", return_value=True), \
                 patch.object(self.task, "wait_for_lobby", return_value=True), \
                 patch.object(self.task, "find_one", side_effect=[None, entry]), \
+                patch.object(self.task, "wait_feature", return_value="确认消费") as wait_confirm, \
                 patch.object(self.task, "click_box") as click_box_mock, \
                 patch.object(self.task, "get_box_by_name", return_value=result_box), \
                 patch.object(self.task, "ocr", return_value=[confirm]), \
@@ -153,7 +258,8 @@ class TestRecruitTask(_DebugOffTestCase):
             self.task.run()
         clicked_features = [c.args[0] for c in click_mock.call_args_list]
         self.assertIn("recruit_next_page", clicked_features)  # 首屏未找到时翻页。
-        self.assertIn("recruit_ordinary_confirm", clicked_features)  # 折扣招募先点确认。
+        wait_confirm.assert_called_once_with("recruit_ordinary_confirm", time_out=10, raise_if_not_found=True)
+        self.assertEqual(call("确认消费", after_sleep=1), click_box_mock.call_args_list[1])
         self.assertIn("recruit_skip", clicked_features)
         self.assertIn("lobby", clicked_features)
         self.assertIs(entry, click_box_mock.call_args_list[0].args[0])  # 入口框来自翻页后的匹配结果。
@@ -202,7 +308,8 @@ class TestRecruitTask(_DebugOffTestCase):
         free_boxes = [Box(896, 1173, 243, 63, confidence=1), Box(896, 900, 243, 63, confidence=1)]
         confirm = Box(1000, 900, 60, 30, confidence=1, name="确定")
         result_box = Box(200, 700, 500, 200, confidence=1, name="box_recruit_result")
-        with patch.object(self.task, "_find_free_recruit_entry", side_effect=[*free_boxes, None]), \
+        with patch.object(self.task, "_free_recruit_count", 0), \
+                patch.object(self.task, "_find_free_recruit_entry", side_effect=[*free_boxes, None]), \
                 patch.object(self.task, "wait_click_feature") as click_mock, \
                 patch.object(self.task, "click_box") as click_box_mock, \
                 patch.object(self.task, "get_box_by_name", return_value=result_box), \
@@ -223,7 +330,8 @@ class TestRecruitTask(_DebugOffTestCase):
         free_box = Box(896, 1173, 243, 63, confidence=1)
         confirm = Box(1000, 900, 60, 30, confidence=1, name="确定")
         result_box = Box(200, 700, 500, 200, confidence=1, name="box_recruit_result")
-        with patch.object(self.task, "_find_free_recruit_entry", return_value=free_box) as find_mock, \
+        with patch.object(self.task, "_free_recruit_count", 0), \
+                patch.object(self.task, "_find_free_recruit_entry", return_value=free_box) as find_mock, \
                 patch.object(self.task, "wait_click_feature") as click_mock, \
                 patch.object(self.task, "click_box"), \
                 patch.object(self.task, "get_box_by_name", return_value=result_box), \

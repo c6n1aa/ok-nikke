@@ -22,8 +22,8 @@ from ok.test.TaskTestCase import TaskTestCase
 from scripts import build_event_assets
 from src import event_banner, event_calendar, game_time, resolution
 from src import globals as app_globals
-from src.config import config
 from src.tasks.HarvestTask import HarvestTask
+from tests.support.offline import config
 
 EVENT_LIST = 'tests/images/event_list.png'  # 2560x1440 活动列表截图（GREAT VILLAIN UNION 在列表第 3 行）。
 BANNER = 'tests/images/event_banner_great_villain_union.png'  # 官方活动图，1110x370。

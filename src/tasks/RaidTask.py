@@ -2,7 +2,7 @@
 import datetime  # 日志里把开放窗口按官方时区格式化。
 import time  # 与活动日历里的开放窗口比较当前时刻。
 
-from ok.task.exceptions import WaitFailedException  # 导入等待失败异常，流程断言失败时抛出由 try_step 捕获恢复。
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 
 from src import event_calendar  # 只读本地活动日历缓存，用于限时挑战的开放期前置判断。
 from src.tasks.NikkeBaseTask import NikkeBaseTask  # 导入项目基类，所有任务统一继承它。
@@ -79,6 +79,8 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
             if home is not None:  # 找到大厅按钮。
                 self.click_box(home, after_sleep=1)  # 点击大厅按钮返回大厅。
             self.wait_for_lobby(time_out=10, raise_if_not_found=False)  # 等待确认回到大厅，超时不抛异常。
+        except TaskDisabledException:
+            raise
         except Exception as e:  # 返回大厅异常不影响标记完成。
             self.log_warning(f"返回大厅失败: {e}")  # 记录异常。
 
@@ -91,6 +93,8 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
             try:  # is_feature_enabled 内部访问 frame，执行器已退出时会抛 SystemExit。
                 if not self.is_feature_enabled(feature_box):  # 功能入口为灰白禁用态说明次数用尽或未开放。
                     return True  # 视为已完成。
+            except TaskDisabledException:
+                raise
             except SystemExit:  # 执行器已退出（单测 teardown 后访问 frame 会直接 sys.exit）。
                 pass  # 保守视为可用，交由后续 OCR 兜底。
             except Exception:  # 其他颜色检测异常同样保守处理。
@@ -252,6 +256,8 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
     def _handle_solo_raid_result_page(self):  # 结果页落点分流：结果页不会到达 solo_raid_page，点屏幕右下空白关闭并视为当日已完成。
         try:  # 先刷新一帧再识别，避免用到补点点击掉弹窗前的旧帧。
             self.next_frame()
+        except TaskDisabledException:
+            raise
         except Exception as e:  # 无可用帧时忽略，用现有帧兜底识别。
             self.log_warning(f"结果页识别前刷新帧失败: {e}")  # 记录刷新失败。
         if self.find_one("solo_raid_result") is None:  # 未识别到结果页特征。
@@ -320,9 +326,27 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
         self.mark_done("solo_raid", "day")  # 记录本周期已完成。
         self.log_info("个人突袭任务完成。")  # 记录子流程完成。
 
+    def _enabled_completion(self) -> list[bool]:
+        options = (("协同作战", "coop"), ("个人突袭", "solo_raid"))
+        return [self.is_done(key, self.done_keys[key]) for option, key in options if self.config.get(option)]
+
+    def is_completed(self) -> bool:
+        checks = self._enabled_completion()
+        return bool(checks) and all(checks)
+
     def run(self):  # 任务执行入口：统一进入大厅后依次执行协同作战与个人突襲。
         self.log_info("讨伐任务开始。")  # 记录任务开始。
+        checks = self._enabled_completion()
+        if not checks or all(checks):
+            self.log_info("讨伐已启用的项目均已完成，跳过。" if checks else "讨伐无可执行项目，跳过。")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
+            modes = (("协同作战", "coop", _COOP_EVENT_TYPE), ("个人突袭", "solo_raid", _SOLO_RAID_EVENT_TYPE))
+            if any(self.config.get(label) and not self.is_done(key, self.done_keys[key])
+                   and not self._closed_by_calendar(event_type, label) for label, key, event_type in modes):
+                self._report_result("Raid", "执行失败")
             self.log_error("未能进入游戏大厅，中止讨伐任务。")  # 记录失败原因。
             return  # 结束本次执行。
         self._do_coop()  # 执行协同作战子流程。

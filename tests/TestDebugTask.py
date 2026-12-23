@@ -2,8 +2,8 @@ import unittest
 
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.tasks.DebugTask import DebugTask
+from tests.support.offline import config
 
 
 class _FakeFeatureSet:

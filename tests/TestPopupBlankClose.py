@@ -4,8 +4,8 @@ from unittest.mock import patch  # mock 模块，用于替换点击/等待方法
 from ok.task.exceptions import WaitFailedException  # 关闭失败抛出的等待失败异常。
 from ok.test.TaskTestCase import TaskTestCase  # 导入测试基类。
 
-from src.config import config  # 导入项目配置。
 from src.tasks.DailyTask import DailyTask  # 通用弹窗能力挂在 PopupsMixin，用 DailyTask 作为载体。
+from tests.support.offline import config
 
 
 class TestPopupBlankClose(TaskTestCase):

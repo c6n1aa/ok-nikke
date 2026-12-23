@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 try:  # 根目录 update.py：tag 解析 / 更新源解析的唯一实现；缺失时降级（见下）
     import update as _update
@@ -147,12 +148,21 @@ def save(config: dict, root: str | None = None) -> bool:
         payload['channel'] = DEFAULT_UPDATE_CONFIG['channel']
     payload['pip_index'] = _normalize_pip_index(payload.get('pip_index'))
     path = config_path(root)
+    tmp_path = None
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as f:
+        directory = os.path.dirname(path)
+        os.makedirs(directory, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=directory, delete=False) as f:
+            tmp_path = f.name
             json.dump(payload, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, path)
         return True
     except Exception:
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
         return False
 
 
@@ -247,13 +257,15 @@ def newest_prerelease_update(tags, current_version: str):
                  if is_prerelease(str(tag)) and compare(str(tag), current_version) > 0), None)
 
 
-def parse_tags(stdout: str) -> list:
-    """解析 update.py --list-tags 的 JSON 输出；非法内容返回空列表。"""
+def parse_tags(stdout: str, *, strict: bool = False) -> list:
+    """解析 --list-tags 的输出；查询时严格区分无效响应和空列表。"""
     try:
-        tags = json.loads(stdout or '[]')
-    except Exception:
-        return []
-    if not isinstance(tags, list):
+        tags = json.loads(stdout)
+        if not isinstance(tags, list) or (strict and any(not isinstance(t, str) or not t.strip() for t in tags)):
+            raise ValueError('invalid tag list')
+    except (TypeError, ValueError) as error:
+        if strict:
+            raise ValueError('版本列表格式无效') from error
         return []
     return [str(tag) for tag in tags if str(tag).strip()][:MAX_TAGS]
 
@@ -272,7 +284,7 @@ def list_remote_tags(root: str | None = None, timeout: int = LIST_TAGS_TIMEOUT):
     try:
         completed = subprocess.run(
             build_list_tags_command(root), cwd=root or package_root(), timeout=timeout,
-            capture_output=True,
+            capture_output=True, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
             creationflags=0x08000000 if os.name == 'nt' else 0,
         )
     except subprocess.TimeoutExpired:
@@ -282,7 +294,10 @@ def list_remote_tags(root: str | None = None, timeout: int = LIST_TAGS_TIMEOUT):
     if completed.returncode != 0:
         detail = (completed.stderr or b'').decode('utf-8', 'replace').strip()
         return [], detail.splitlines()[-1] if detail else f'退出码 {completed.returncode}'
-    return parse_tags(completed.stdout.decode('utf-8', 'replace')), ''
+    try:
+        return parse_tags(completed.stdout.decode('utf-8'), strict=True), ''
+    except ValueError:
+        return [], '版本列表格式无效'
 
 
 def release_notes_text(body: str) -> str:
@@ -347,10 +362,16 @@ def start_update(target: str, root: str | None = None, wait_pid: int = 0):
     """
     if not target:
         raise ValueError('缺少目标版本')
+    root = root or package_root()
     if not os.path.isfile(update_script_path(root)):
         raise FileNotFoundError(f'未找到 {UPDATE_SCRIPT}')
+    if _update is None or not hasattr(_update, 'update_target_error'):
+        raise RuntimeError('无法确认更新目录，请手动下载完整便携包')
+    error = _update.update_target_error(root)
+    if error:
+        raise RuntimeError(error)
     return subprocess.Popen(
-        build_update_command(target, root, wait_pid), cwd=root or package_root(),
+        build_update_command(target, root, wait_pid), cwd=root,
         close_fds=True, creationflags=CREATE_NEW_CONSOLE if os.name == 'nt' else 0,
     )
 

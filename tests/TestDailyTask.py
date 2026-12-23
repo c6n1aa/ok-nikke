@@ -9,11 +9,12 @@ from ok.task.exceptions import (  # 任务被停止的中断异常与触发 try_
 )
 from ok.test.TaskTestCase import TaskTestCase  # ok 任务测试基类。
 
-from src.config import config  # 全局任务配置对象（TaskTestCase 要求传入）。
 from src.tasks.base._navigation import NavigationMixin  # 基类恢复协议所在 mixin（断言 super() 调用）。
+from src.tasks.CashShopTask import CashShopTask
 from src.tasks.DailyTask import DailyTask  # 被测任务类。
 from src.tasks.HarvestTask import HarvestTask  # 收获子任务（PASS 流程整合在它里面）。
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')  # 测试专用配置目录，避免污染真实 configs/。
 
@@ -183,10 +184,12 @@ class TestDailyTask(TaskTestCase):
         dot = Box(100, 200, 20, 20, name="red_dot_color")  # 永不消失的红点桩。
         with patch.object(self.task, "get_box_by_name", return_value=fake_box), \
                 patch.object(self.task, "_claim_current_tab") as claim_mock, \
-                patch.object(self.task, "find_red_dot", return_value=dot), \
+                patch.object(self.task, "find_red_dot", side_effect=[dot] * 3), \
+                patch.object(self.task, "dismiss_all_popups") as dismiss_mock, \
                 patch.object(self.task, "click_box") as click_mock, \
                 patch.object(self.task, "wait_ocr"):
             self.task._claim_box_missions()  # 红点持续存在时必须靠已访问集合终止。
+        self.assertEqual([call(wait_for_popup=False, time_out=5)] * 3, dismiss_mock.call_args_list)
         self.assertEqual(4, claim_mock.call_count)  # 初始 tab + 3 个红点 tab，每个只领一次。
         self.assertEqual(3, click_mock.call_count)  # 三个徽章各点击切换一次。
 
@@ -284,6 +287,27 @@ class TestDailyTask(TaskTestCase):
                 patch.object(self.task, "log_info") as log_mock:
             self.task.run()  # 全部子流程关闭，走最短路径到流程结束。
         self.assertIn(call("日常完成。", notify=True), log_mock.call_args_list)  # 流程完成后发系统托盘通知。
+
+    def test_cash_shop_failures_reach_final_notification(self):
+        self.task.config['付费商店'] = True
+        shop = CashShopTask(self.task.executor, None)
+        with patch.object(self.task, 'get_task_by_class', return_value=shop), \
+                patch.object(self.task, 'ensure_screen', return_value=True), \
+                patch.object(self.task, '_daily_end_flow') as finish, \
+                patch.object(self.task, 'log_info') as log, \
+                patch.object(shop, 'ensure_screen', return_value=True), \
+                patch.object(shop, 'is_done', return_value=False), \
+                patch.object(shop, '_enter_cash_shop'), patch.object(shop, '_dismiss_spending_limit'), \
+                patch.object(shop, '_do_stepup_pack', side_effect=WaitFailedException('step up')), \
+                patch.object(shop, '_do_ordinary_packs', side_effect=WaitFailedException('ordinary')), \
+                patch.object(shop, 'current_screen', return_value='cash_shop'), \
+                patch.object(shop, '_exit_to_lobby'), patch.object(shop, 'sleep'):
+            self.task.run()
+        finish.assert_called_once_with()
+        notices = [c.args[0] for c in log.call_args_list if c.kwargs.get('notify')]
+        self.assertEqual(1, len(notices))
+        self.assertIn('STEP UP 免费礼包（执行失败）', notices[0])
+        self.assertIn('普通免费礼包（执行失败）', notices[0])
 
     def test_daily_pending_notification_is_scoped_to_one_run(self):
         with patch.object(self.task, "ensure_screen", return_value=True), \

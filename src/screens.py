@@ -117,13 +117,14 @@ SCREENS = {
     # 小游戏主界面：左上标题栏文案（与活动菜单入口同名，只是入口在活动菜单带、标题在小游戏自己的标题栏）；
     # OCR 文字判据，不依赖逐期变化的美术模板。
     "event_minigame_main": {"keywords": [_keyword(r"小\s*游\s*戏")], "ocr_box": "box_sub_pages_title"},
+    "battle_sync_error": {
+        "keywords": [_keyword(r"[战戰][斗鬥]\s*(?:资讯|資訊|信息)\s*同步失[败敗]")],
+        "ocr_box": [0.38, 0.395, 0.62, 0.495],
+    },
 }
 
-# 长等待中断哨兵：断线/维护/登录过期等致命中断弹窗的特征清单。
-# 本期为空（哨兵未激活）：实机遇到对应弹窗并标注进 coco 后，把特征名加入
-# features 即激活。激活后 wait_battle_finish 等长轮询会在每轮先查本清单
-# （复用帧级缓存、不新增抓帧频率），命中即保存现场并快速失败，不再空转等满超时。
+# 长等待中断哨兵，按当前帧检查弹窗特征和已注册界面。
 INTERRUPTS = {
-    "screens": [],
+    "screens": ["battle_sync_error"],
     "features": [],
 }

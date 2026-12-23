@@ -9,11 +9,11 @@ from ok.feature.Box import Box
 from ok.task.exceptions import WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
-from src.config import config
 from src.game_time import GAME_TZ
 from src.tasks.HarvestTask import HarvestTask
 from src.tasks.OutpostDefenseTask import OutpostDefenseTask
 from tests.support.asserts import assert_called_once_semantic
+from tests.support.offline import config
 
 _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
@@ -171,9 +171,10 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("pass", "day"))
 
     def test_run_pass_aborts_when_lobby_not_found(self):
-        with patch.object(self.task, "ensure_screen", return_value=False), \
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=False), \
                 patch.object(self.task, "_combined_step", side_effect=AssertionError("不应执行领取流程")):
             self.task.run_pass()
+        self.assertEqual({"PASS": "执行失败"}, issues)
         self.assertFalse(self.task.is_done("pass", "day"))
 
     def test_run_pass_runs_combined_step_and_marks_done(self):
@@ -522,12 +523,41 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
             self.assertEqual("pending", self.task._gem_budget(10))
             self.assertEqual("allowed", self.task._gem_budget(9))
 
+    def test_gem_count_with_internal_spaces_and_split_boxes(self):
+        parse = self.task._parse_wipe_count
+        self.assertEqual("10", parse([_fake_box("10 10 10")], 56))
+        self.assertEqual("10", parse([_fake_box("10"), _fake_box("10　10")], 56))
+        self.assertEqual("9", parse([_fake_box("9 9 9")], 30))
+        for text, width in [("10 10 1", 56), ("10 10 10", 30), ("9 9 8", 30), ("1O 10 10", 56), ("999", 56)]:
+            self.assertIsNone(parse([_fake_box(text)], width))
+        self.assertIsNone(parse([Box(0, 0, 1, 1, name="10 10 10", confidence=0.89)], 56))
+
+    def test_unverified_gem_debit_blocks_another_submission(self):
+        self._isolated_budget(2)
+        with patch.object(self.task, "_remaining", side_effect=[10, None, 10]), \
+                patch.object(self.task, "wait_click_feature") as submit, \
+                patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
+                patch.object(self.task, "click_box") as confirm, \
+                patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss, \
+                patch.object(self.task, "save_failure_screenshot") as shot:
+            self.assertFalse(self.task._submit_gem())
+            self.assertTrue(self.task._wipe_uncertain)
+            self.task._wipe_uncertain = False
+            self.assertFalse(self.task._submit_gem())
+            self.assertTrue(self.task._wipe_uncertain)
+        submit.assert_called_once()
+        confirm.assert_called_once()
+        dismiss.assert_called_once_with(time_out=10)
+        shot.assert_called_once_with("珠宝歼灭提交后次数")
+
     def test_unknown_gem_count_never_submits(self):
         self._isolated_budget()
         with patch.object(self.task, "_remaining", return_value=None), \
+                patch.object(self.task, "save_failure_screenshot") as shot, \
                 patch.object(self.task, "wait_click_feature") as click:
             self.assertFalse(self.task._submit_gem())
         click.assert_not_called()
+        shot.assert_called_once_with("珠宝歼灭提交前次数")
         self.assertTrue(self.task._wipe_uncertain)
 
     def test_config_default(self):
@@ -602,10 +632,14 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         self.assertAlmostEqual(cy, 1135, delta=15)
 
     def test_click_entry_raises_when_region_missing(self):
-        with patch.object(self.task, 'get_box_by_name', return_value=None), \
-                patch.object(self.task, 'sleep'):
+        with patch('src.tasks.OutpostDefenseTask.time') as clock, \
+                patch.object(self.task, 'get_box_by_name', return_value=None) as lookup, \
+                patch.object(self.task, 'sleep') as sleep:
+            clock.time.side_effect = [0, 0, 1]
             with self.assertRaises(WaitFailedException):
                 self.task._click_outpost_defense(time_out=1)
+        lookup.assert_called_once_with('outpost_defense')
+        sleep.assert_called_once_with(1)
 
 
 if __name__ == '__main__':

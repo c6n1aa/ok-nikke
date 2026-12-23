@@ -23,7 +23,6 @@ from src.tasks.event._const import (
     _STORY_MENU_PATTERNS,
     _STORY_MODES,
     _SWEEP_CLOSE_FEATURE,
-    _SWEEP_MAX_ROUNDS,
     _SWEEP_QUICK_BOX,
     _SWEEP_STAGE_DEFAULT,
 )
@@ -37,7 +36,7 @@ class EventStoryMixin:
 
     推图自下而上找第一个能推的关卡，结算「下一关」可用则续战。
     大活动清完一个地区会换地区（关卡流程结束、回到活动地区页），此时重新识别菜单页的剧情入口再推一轮。
-    扫荡对配置的可重复关卡反复走快速战斗，直到详情页「快速战斗」灰白。
+    扫荡对配置的可重复关卡执行一次快速战斗。
     """
 
     def _flow_story(self):  # 剧情流程（自足重入）：进关卡页 → 推图（剧情开关）→ 扫荡（扫荡开关）→ 返回活动菜单页。
@@ -61,7 +60,7 @@ class EventStoryMixin:
                 self.log_warning(f"推图达到轮次上限 {_STORY_MAX_PUSH_ROUNDS} 轮，停止推图")  # 记录异常，交由后续界面断言兜底。
                 return  # 当前是活动地区页（不是关卡页）：直接结束子流程，免得在错误页面上做扫荡/导航。
         if self.config.get("扫荡"):  # 扫荡开关：对配置的可重复关卡快速战斗。
-            self._sweep_stage(self.config.get("扫荡关卡", _SWEEP_STAGE_DEFAULT))  # 点行 → 详情页快速战斗（次数拉满）→ 扫到不可用。
+            self._sweep_stage(self.config.get("扫荡关卡", _SWEEP_STAGE_DEFAULT))  # 快速战斗结算后返回关卡列表。
         try:  # 点返回回活动菜单页，供后续子流程接续（大活动剧情子页面多退一级）。
             self._ensure_event_menu()
         except WaitFailedException:  # 往期活动/档案馆页面退不回活动菜单页：剧情已经推进完，不该把整条剧情判失败。
@@ -262,60 +261,46 @@ class EventStoryMixin:
         return None
 
     def _sweep_stage(self, stage_id):
-        reuse = False
-        for round_index in range(1, _SWEEP_MAX_ROUNDS + 1):
-            if not reuse:
-                layout = self._prepare_stage_list()
-                row = self._locate_stage_row(stage_id)
-                if layout is not None and self._region_changed(layout, self._stage_layout()):
-                    raise WaitFailedException("难度栏已变化，放弃旧扫荡坐标")
-                if row is None:
-                    self._event_pending = True
-                    self.log_warning(f"未定位到扫荡目标 {stage_id}，跳过扫荡")
-                    return
-                self.click_box(self._row_box(row), after_sleep=2)
-                if not self.wait_feature(_SWEEP_CLOSE_FEATURE, time_out=_STAGE_ENTER_TIMEOUT, raise_if_not_found=False):
-                    self._event_pending = True
-                    self.log_info(f"{stage_id} 未进入关卡详情页，跳过扫荡")
-                    return
-                actual = self._detail_stage_id()
-                if actual != stage_id or row.source != event_stage.SOURCE_NUMBER:
-                    actual = self._wait_outcome(self._detail_stage_id, time_out=_STAGE_ENTER_TIMEOUT, stable=0.4)
-                if actual != stage_id:
-                    self._event_pending = True
-                    self.log_warning(f"扫荡目标 {stage_id} 与详情 {actual or '未知'} 未能核对，停止本次扫荡")
-                    self.save_failure_screenshot("扫荡关卡核对")
-                    self._close_stage_detail()
-                    return
-            quick_box = self._optional_box(_SWEEP_QUICK_BOX)
-            if quick_box is None:
-                self._event_pending = True
-                self.log_warning(f"缺少区域特征 {_SWEEP_QUICK_BOX}，跳过扫荡")
-                self._close_stage_detail()
-                return
-            enabled = self._sweep_button(quick_box)
-            if reuse and self._detail_stage_id() != stage_id:
-                self._close_stage_detail()
-                reuse = False
-                continue
-            if not enabled:
-                self.log_info(f"{stage_id} 快速战斗不可用，结束扫荡")
-                self._close_stage_detail()
-                return
-            result = self._run_quick_battle(quick_box, label=f"扫荡 {stage_id} 第 {round_index} 轮")
-            reuse = False
-            landing = self._wait_outcome(self._sweep_landing, time_out=15, stable=0.5)
-            if landing is None:
-                raise WaitFailedException("扫荡结算后未确认详情页或关卡列表")
-            if landing == "detail":
-                reuse = result == "success" and self._detail_stage_id() == stage_id
-                if not reuse or round_index == _SWEEP_MAX_ROUNDS:
-                    self._close_stage_detail()
-            if result != "success":
-                self._event_pending = True
-                return
-        self._event_pending = True
-        self.log_warning(f"扫荡达到轮次上限 {_SWEEP_MAX_ROUNDS} 轮，结束")  # 上限兜底（异常状态）。
+        layout = self._prepare_stage_list()
+        row = self._locate_stage_row(stage_id)
+        if layout is not None and self._region_changed(layout, self._stage_layout()):
+            raise WaitFailedException("难度栏已变化，放弃旧扫荡坐标")
+        if row is None:
+            self._event_pending = True
+            self.log_warning(f"未定位到扫荡目标 {stage_id}，跳过扫荡")
+            return
+        self.click_box(self._row_box(row), after_sleep=2)
+        if not self.wait_feature(_SWEEP_CLOSE_FEATURE, time_out=_STAGE_ENTER_TIMEOUT, raise_if_not_found=False):
+            self._event_pending = True
+            self.log_info(f"{stage_id} 未进入关卡详情页，跳过扫荡")
+            return
+        actual = self._detail_stage_id()
+        if actual != stage_id or row.source != event_stage.SOURCE_NUMBER:
+            actual = self._wait_outcome(self._detail_stage_id, time_out=_STAGE_ENTER_TIMEOUT, stable=0.4)
+        if actual != stage_id:
+            self._event_pending = True
+            self.log_warning(f"扫荡目标 {stage_id} 与详情 {actual or '未知'} 未能核对，停止本次扫荡")
+            self.save_failure_screenshot("扫荡关卡核对")
+            self._close_stage_detail()
+            return
+        quick_box = self._optional_box(_SWEEP_QUICK_BOX)
+        if quick_box is None:
+            self._event_pending = True
+            self.log_warning(f"缺少区域特征 {_SWEEP_QUICK_BOX}，跳过扫荡")
+            self._close_stage_detail()
+            return
+        if not self._sweep_button(quick_box):
+            self.log_info(f"{stage_id} 快速战斗不可用，结束扫荡")
+            self._close_stage_detail()
+            return
+        result = self._run_quick_battle(quick_box, label=f"扫荡 {stage_id}")  # 快速战斗只执行一次。
+        landing = self._wait_outcome(self._sweep_landing, time_out=15, stable=0.5)
+        if landing is None:
+            raise WaitFailedException("扫荡结算后未确认详情页或关卡列表")
+        if landing == "detail":  # 已返回列表时无需操作。
+            self._close_stage_detail()  # 关闭结算后保留的详情页。
+        if result != "success":  # 未成功结算的活动保留待办状态。
+            self._event_pending = True
 
     def _story_entry_boxes(self):  # 菜单页各 STORY 入口命中框（按 _STORY_MENU_PATTERNS 优先级：STORY II → STORY I）；未出现的跳过。
         entries = []  # 候选入口命中框。

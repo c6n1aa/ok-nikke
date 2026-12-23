@@ -341,13 +341,28 @@ class PopupsMixin:
             self.log_info("未出现遮罩，跳过。")  # 记录超时未出现。
         return clicked  # 超时或点满次数后返回当前状态。
 
+    def _close_battle_sync_error(self, after_sleep):
+        # 战斗等待只报告中断。恢复时重读正文，再定位通知下方的确认按钮。
+        self.next_frame()
+        if not self._battle_sync_error_visible():
+            return False
+        hits = self.ocr(x=0.44, y=0.59, to_x=0.56, to_y=0.66, match=re.compile(r"^[确確]\s*[认認]$"))
+        if len(hits) != 1 or hits[0].confidence < 0.85:
+            self.log_warning("战斗同步失败通知的确认按钮未识别，保留弹窗")
+            return False
+        self.click_box(hits[0], after_sleep=after_sleep)
+        self.log_info("已点击战斗同步失败通知的确认按钮")
+        return True
+
     def _try_close_one_popup(self, after_sleep=1):
-        """尝试处理当前帧上的一个界面：服务器选择确认 → 卢比限时特卖 → 公告/活动横幅 → 领取奖励/点击任意处遮罩 → 登录奖励弹窗。返回是否成功处理一个。
+        """每帧优先处理战斗同步失败通知，再处理服务器选择、卢比限时特卖、公告、奖励遮罩与登录奖励弹窗。
 
         顺序按遮挡层级从上到下：遮罩压在登录奖励面板之上，故面板排在遮罩之后——
         否则「点完全部领取弹出的奖励遮罩」会被面板的关闭按钮抢先跳过后者的点击。
         每次只处理一个，由 dismiss_all_popups 循环调用，避免一次点击后界面动画未完成导致误判。
         """
+        if self._battle_sync_error_visible():
+            return self._close_battle_sync_error(after_sleep)
         try:  # 服务器选择 OCR 异常不应中断统一清理。
             if self._confirm_server_select():  # 服务器选择界面（登录前置）：确认后才会出现 TOUCH TO CONTINUE。
                 return True  # 已处理服务器选择。

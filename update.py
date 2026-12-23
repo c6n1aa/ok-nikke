@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 GITHUB_GIT_URL = 'https://github.com/c6n1aa/ok-nikke.git'
 CNB_GIT_URL = 'https://cnb.cool/c6n1aa/ok-nikke'
@@ -79,16 +80,17 @@ PIP_TIMEOUT = 3600
 PIP_ATTEMPTS = 3
 PIP_RETRY_DELAY = 5
 WAIT_PARENT_TIMEOUT = 60
+UPDATE_GIT_NAME = 'ok-nikke-update'
+UPDATE_GIT_EMAIL = 'update@ok-nikke.local'
 
 
 # ---------------------------------------------------------------- 小工具
 
 
-def log(root: str, message: str) -> None:
+def log(root: str, message: str, *, stderr: bool = False) -> None:
     """写 logs/update.log，并回显到控制台：更新期间用户能看到当前在做什么。
 
-    有控制台时只写 stdout（stdout/stderr 同指向控制台，两个都写会重复一行）；
-    没有 stdout（pythonw 等）时才退到 stderr。
+    默认只写 stdout，--list-tags 的错误信息单独发往 stderr。
     """
     line = f'[{time.strftime("%Y-%m-%d %H:%M:%S")}] {message}'
     try:
@@ -99,7 +101,7 @@ def log(root: str, message: str) -> None:
     except Exception:
         pass
     try:
-        stream = sys.stdout if sys.stdout is not None else sys.stderr
+        stream = sys.stderr if stderr or sys.stdout is None else sys.stdout
         if stream is not None:
             stream.write(line + '\n')
             stream.flush()
@@ -401,6 +403,47 @@ def run_command(command, cwd: str, timeout: int = GIT_TIMEOUT, dry_run: bool = F
     return completed.returncode, decode(completed.stdout), decode(completed.stderr)
 
 
+def update_target_error(root: str, git_exe: str = '') -> str:
+    """只读检查便携包和已有更新仓库，空串表示可更新。"""
+    directory = Path(os.path.realpath(root))
+    if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+                                           'GIT_OBJECT_DIRECTORY')):
+        return 'Git 环境变量指定了其他仓库路径，请从便携包直接启动'
+    if (directory / '.venv').exists():
+        return '检测到开发环境，请在独立便携包中更新'
+    if not re.fullmatch(r'v\d+\.\d+\.\d+(?:[-+][\w.+-]+)?', read_version(root)):
+        return '无法确认便携包版本，源码目录仅支持检查版本和手动下载'
+    for name in ('ok-nikke.exe', MAIN_SCRIPT, 'update.py', 'python/python.exe', 'python/pythonw.exe'):
+        if not (directory / name).is_file():
+            return f'便携包缺少 {name}，请手动下载完整包'
+    if not any((directory / 'git' / sub / 'git.exe').is_file() for sub in ('cmd', 'bin')):
+        return '便携包缺少 Git，请手动下载完整包'
+
+    git_dir = directory / '.git'
+    if not os.path.lexists(git_dir):
+        if any(os.path.lexists(parent / '.git') for parent in directory.parents):
+            return '便携包位于其他 Git 工作区内，请移至独立目录再更新'
+        return ''
+    if not git_dir.is_dir() or git_dir.is_symlink() or git_dir.is_junction():
+        return '检测到 Git 工作树或外部仓库，无法在此目录更新'
+
+    def inspect(*args):
+        return run_command([git_exe or find_git_exe(root), '--no-optional-locks', *args], root, timeout=15)
+
+    code, top, _ = inspect('rev-parse', '--show-toplevel')
+    if code or not top or Path(os.path.realpath(top)) != directory:
+        return '无法确认 Git 工作区属于当前便携包'
+    code, identity, _ = inspect('config', '--local', '--get-regexp', r'^user\.(name|email)$')
+    if code or set(identity.splitlines()) != {f'user.name {UPDATE_GIT_NAME}', f'user.email {UPDATE_GIT_EMAIL}'}:
+        return '当前 Git 仓库并非由便携包更新器创建，请使用独立便携包'
+    code, changes, _ = inspect('status', '--porcelain=v1', '--untracked-files=normal')
+    if code:
+        return '无法确认便携包目录的修改状态，已取消更新'
+    if changes:
+        return '便携包目录内有本地修改或未跟踪的文件，已取消更新'
+    return ''
+
+
 class Git:
     """对 git 命令的薄封装：统一 cwd/超时/日志，避免在业务流程里散落 subprocess。"""
 
@@ -428,8 +471,7 @@ class Git:
 def ensure_repository(git: Git, root: str, git_url: str, current_version: str) -> None:
     """init（首次）→ 本地排除项/行尾设置 → remote → seed commit（首次）。
 
-    seed commit 的作用：把包内旧代码变成 tracked 基线，这样 checkout -f 既能覆盖未跟踪文件，
-    也能正确删除「新版本已移除」的文件（否则残留文件会永久堆积，已用 v0.1.0→v0.1.2 验证）。
+    seed commit 把包内旧代码变成 tracked 基线，切换版本时同步删除已移除文件。
     """
     if not os.path.isdir(os.path.join(root, '.git')):
         git.run('-c', 'init.defaultBranch=main', 'init', check=True)
@@ -437,8 +479,8 @@ def ensure_repository(git: Git, root: str, git_url: str, current_version: str) -
     git.run('config', 'core.autocrlf', 'false')
     git.run('config', 'core.eol', 'lf')
     git.run('config', 'advice.detachedHead', 'false')
-    git.run('config', 'user.name', 'ok-nikke-update')
-    git.run('config', 'user.email', 'update@ok-nikke.local')
+    git.run('config', 'user.name', UPDATE_GIT_NAME)
+    git.run('config', 'user.email', UPDATE_GIT_EMAIL)
     _append_local_excludes(git, root)
 
     code, _, _ = git.run('remote', 'get-url', 'origin')
@@ -548,19 +590,45 @@ def relaunch_app(root: str, pythonw_exe: str) -> None:
 def list_tags(git_url: str, git_exe: str, root: str) -> list:
     """检查更新用：远端 tag 列表（已过滤注释 tag 的 ^{} 行）。"""
     if not git_exe:
-        log(root, 'ls-remote skipped: git not found')
-        return []
+        raise RuntimeError('未找到 Git，请检查便携包内的 git 目录')
     code, out, err = run_command([git_exe, 'ls-remote', '--tags', git_url], root, timeout=120)
     if code != 0:
-        log(root, f'ls-remote failed ({code}): {err or out}')
-        return []
-    return parse_remote_tags(out)
+        raise RuntimeError(f'Git 获取版本列表失败 ({code}): {err or out or "未返回错误详情"}')
+    tags = parse_remote_tags(out)
+    if out.strip() and not tags:
+        raise RuntimeError('Git 返回的版本列表格式无效')
+    return tags
+
+
+def _preview_update(options, root: str, git_url: str) -> int:
+    """离线预演只读取本地版本和配置。"""
+    if not options.target:
+        print('缺少 --target', file=sys.stderr)
+        return 2
+    print(f'[dry-run] {root}  {read_version(root) or "未知"} -> {options.target}')
+    if options.wait_pid:
+        print(f'计划等待旧进程 {options.wait_pid} 退出')
+    print(f'计划从 {git_url} 下载 {options.target}')
+    if options.no_pip:
+        print('跳过依赖安装')
+    elif options.force_pip:
+        print('计划强制安装目标版本依赖')
+    else:
+        print('目标依赖变化未知，下载后按指纹判断是否安装')
+    print('计划切换代码并写入版本号' + ('' if options.no_relaunch else '，然后重启应用'))
+    return 0
 
 
 def run_update(options) -> int:
     root = os.path.abspath(options.root or package_root())
     config = load_update_config(root)
     git_url = options.git_url or resolve_git_url(config)
+    if options.dry_run:
+        return _preview_update(options, root, git_url)
+    error = update_target_error(root, options.git_exe)
+    if error:
+        print(f'无法更新：{error}', file=sys.stderr)
+        return 2
     pip_index = options.pip_index if options.pip_index is not None else resolve_pip_index(config)
     git_exe = find_git_exe(root, options.git_exe)
     python_exe = options.python_exe or os.path.join(root, 'python', 'python.exe')
@@ -622,7 +690,7 @@ def run_update(options) -> int:
                 progress(root, 3, '依赖没有变化，跳过安装')
 
         progress(root, 4, f'切换到 {options.target}…')
-        code, _, err = git.run('checkout', '-f', options.target)
+        code, _, err = git.run('checkout', '--no-overwrite-ignore', options.target)
         if code != 0:
             return abort(f'切换代码失败：{err}')
 
@@ -705,8 +773,16 @@ def main(argv=None) -> int:
     if options.list_tags:
         config = load_update_config(root)
         git_url = options.git_url or resolve_git_url(config)
+        if options.dry_run:
+            print(f'[dry-run] 计划从 {git_url} 查询版本列表')
+            return 0
         git_exe = find_git_exe(root, options.git_exe)
-        print(json.dumps(list_tags(git_url, git_exe, root), ensure_ascii=False))
+        try:
+            tags = list_tags(git_url, git_exe, root)
+        except RuntimeError as error:
+            log(root, str(error), stderr=True)
+            return 1
+        print(json.dumps(tags))
         return 0
     return run_update(options)
 

@@ -5,8 +5,8 @@ from unittest.mock import patch  # mock 模块，用于替换耗时/副作用方
 
 from ok.test.TaskTestCase import TaskTestCase  # 导入测试基类。
 
-from src.config import config  # 导入项目配置（含 feature_set 与模板配置）。
 from src.tasks.DailyTask import DailyTask  # 导入待测任务类（继承 NikkeBaseTask）。
+from tests.support.offline import config
 
 
 class TestDailyLoginRewardPopup(TaskTestCase):

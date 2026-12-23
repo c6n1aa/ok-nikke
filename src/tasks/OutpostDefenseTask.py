@@ -124,10 +124,14 @@ class OutpostDefenseTask(NikkeBaseTask):  # 定义歼灭子任务类。
         digits = cv2.resize(gray[y:y + h, x:x + w], (int(w * 1.6), h), interpolation=cv2.INTER_CUBIC)
         padded = cv2.copyMakeBorder(digits, 15, 15, 7, 7, cv2.BORDER_CONSTANT, value=int(gray[0, 0]))
         strip = cv2.cvtColor(np.tile(padded, (1, 3)), cv2.COLOR_GRAY2BGR)
-        texts = self.ocr(frame=strip)
-        value = "".join(item.name.strip() for item in texts)
+        return self._parse_wipe_count(self.ocr(frame=strip), w)
+
+    @staticmethod
+    def _parse_wipe_count(texts, width):
+        # 同一框内也可能读出「10 10 10」，只合并空白，保留其它字符供校验。
+        value = re.sub(r"\s+", "", "".join(item.name for item in texts))
         match = re.fullmatch(r"(10|[0-9])\1\1", value)
-        if match and all(t.confidence >= 0.9 for t in texts) and (w >= 40) == (match[1] == "10"):
+        if match and all(t.confidence >= 0.9 for t in texts) and (width >= 40) == (match[1] == "10"):
             return match[1]
         return None
 
@@ -147,6 +151,8 @@ class OutpostDefenseTask(NikkeBaseTask):  # 定义歼灭子任务类。
             remaining = self._remaining()
             if remaining is None or remaining > 10:
                 self._wipe_uncertain = True
+                self.log_warning("未确认珠宝歼灭剩余次数，本轮未提交付费操作")
+                self.save_failure_screenshot("珠宝歼灭提交前次数")
                 return False
             status = self._gem_budget(remaining, reserve=True, day=day)
             if status != "allowed":
@@ -164,6 +170,7 @@ class OutpostDefenseTask(NikkeBaseTask):  # 定义歼灭子任务类。
             after = self._remaining()
             if after != remaining - 1:
                 self.log_warning(f"珠宝歼灭剩余次数未核实，操作前 {remaining}，操作后 {after}")
+                self.save_failure_screenshot("珠宝歼灭提交后次数")
                 return False
             status = self._gem_budget(after, day=day)
             self._wipe_uncertain = status == "pending"

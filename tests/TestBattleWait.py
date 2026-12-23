@@ -1,13 +1,15 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
+import numpy as np
 from ok.feature.Box import Box
 from ok.test.TaskTestCase import TaskTestCase
 
 import src.tasks.base._battle as battle_module
 import src.tasks.NikkeBaseTask as nbt
-from src.config import config
+from src.screens import SCREENS
 from src.tasks.HarvestTask import HarvestTask
+from tests.support.offline import config
 
 
 class TestBattleWait(TaskTestCase):
@@ -150,8 +152,35 @@ class TestBattleWait(TaskTestCase):
                 self.task.wait_battle_finish(time_out=240)
         shot_mock.assert_called_once_with("interrupt")  # 第 2 轮即命中，远小于 240 秒超时。
 
-    def test_interrupt_sentinel_inactive_by_default(self):
-        # 空清单 = 哨兵未激活：不产生任何额外特征查找，行为与现状逐位一致。
+    def test_sync_error_interrupts_before_finish_and_only_recovery_clicks(self):
+        self.task.screens["battle_sync_error"] = SCREENS["battle_sync_error"]
+        body = Box(1006, 527, 160, 18, name="战斗资讯同步失败。")
+        confirm = Box(1089, 759, 43, 20, name="确认", confidence=1)
+        frame = np.full((1228, 2183, 3), 255, np.uint8)
+        with patch.object(type(self.task), "frame", new_callable=PropertyMock, return_value=frame), \
+                patch.object(self.task, "sleep") as sleep, patch.object(self.task, "next_frame"), \
+                patch.object(self.task, "_region_ocr_cached", return_value=[body]), \
+                patch.object(self.task, "save_failure_screenshot") as shot, \
+                patch.object(self.task, "ocr", return_value=[confirm]), patch.object(self.task, "click_box") as click:
+            with self.assertRaisesRegex(nbt.InterruptedByDialogException, "同步失败"):
+                self.task.wait_battle_finish()
+            sleep.assert_called_once_with(3)
+            shot.assert_called_once_with("interrupt")
+            click.assert_not_called()
+            self.assertTrue(self.task._try_close_one_popup())
+            click.assert_called_once_with(confirm, after_sleep=1)
+
+    def test_sync_error_requires_new_frame_and_confident_confirm(self):
+        with patch.object(self.task, "_battle_sync_error_visible", side_effect=[False, True, True]), \
+                patch.object(self.task, "next_frame") as refresh, patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "ocr", side_effect=[[], [Box(1, 2, 3, 4, confidence=0.7, name="确认")]]):
+            for _ in range(3):
+                self.assertFalse(self.task._close_battle_sync_error(1))
+        self.assertEqual(3, refresh.call_count)
+        click.assert_not_called()
+
+    def test_normal_finish_skips_interrupt_templates(self):
+        # 普通战斗帧不触发额外模板匹配。
         text_box = Box(1097, 1197, 376, 216, confidence=1, name="box_battle_finish_text")
         esc_ocr = Box(1200, 1250, 60, 30, confidence=0.9, name="ESC")
         with patch.object(self.task, "sleep"), \
@@ -273,7 +302,8 @@ class TestBattleWait(TaskTestCase):
         self.set_image('tests/images/battle_finish_tower.png')  # 真实企业塔胜利结算截图。
         # 超时给足：本用例走真实 OCR，CI 上首次调用要冷加载 onnxruntime/onnxocr 模型，
         # 4 秒预算在共享 runner 上会先超时再断言，属于环境性假失败（本地约 0.3s）。
-        result, box = self.task.wait_battle_finish(time_out=30, check_interval=1)
+        with patch.object(self.task, "sleep"):
+            result, box = self.task.wait_battle_finish(time_out=30, check_interval=1)
         self.assertEqual("success", result)  # 必须能识别出战斗结束。
         self.assertIsNotNone(box)  # 返回确认按钮框供调用方点击。
 
@@ -282,7 +312,8 @@ class TestBattleWait(TaskTestCase):
         依靠 box_battle_finish_bottom_right 内的 battle_finish_statistics 兜底判定胜利。"""
         self.set_image('tests/images/battle_finish_statistics.png')  # 真实竖屏通关结算截图（ESC 不可识别）。
         # 同 test_real_tower_victory_screenshot_detected：真实 OCR 需容忍冷加载，超时给足。
-        result, box = self.task.wait_battle_finish(time_out=30, check_interval=1)
+        with patch.object(self.task, "sleep"), patch.object(self.task, "_esc_visible", return_value=False):
+            result, box = self.task.wait_battle_finish(time_out=30, check_interval=1)
         self.assertEqual("success", result)  # statistics 兜底必须能识别出战斗结束。
         self.assertIsNotNone(box)  # 返回确认按钮框供调用方点击。
 

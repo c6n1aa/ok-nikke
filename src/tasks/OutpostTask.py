@@ -3,6 +3,7 @@ import random  # 随机模块，答案匹配无法决策时随机二选一。
 import re  # 正则模块，OCR 关键词部分匹配与答案文本规范化。
 import sqlite3  # SQLite 模块，只读查询咨询答案库。
 import time  # 时间模块，对话推进循环的超时控制。
+from pathlib import Path  # 构造 SQLite 只读文件 URI。
 
 import cv2  # OpenCV 模块，咨询次数 OCR 前对裁剪图做固定倍率放大。
 from ok.task.exceptions import WaitFailedException  # 框架等待失败异常，断言失败时抛出由 try_step 捕获恢复。
@@ -485,8 +486,8 @@ class OutpostTask(NikkeBaseTask):  # 前哨基地任务：执行派遣公告栏�
             self.log_warning(f"咨询数据库不存在: {_ADVISE_DB_PATH}")  # 记录缺失。
             return []  # 答案走随机兜底。
         try:  # 数据库异常不中断咨询流程。
-            con = sqlite3.connect(f"file:{_ADVISE_DB_PATH.replace(os.sep, '/')}?mode=ro",
-                                  uri=True)  # 只读连接（mode=ro 无写锁），保证速度和响应。
+            db_uri = Path(_ADVISE_DB_PATH).absolute().as_uri()  # 转义目录名中的 # 和 % 等 URI 保留字符。
+            con = sqlite3.connect(f"{db_uri}?mode=ro", uri=True)  # 只读查询咨询库。
             try:
                 names = [r[0] for r in con.execute(  # 该语言全部角色名（约 164 行，开销可忽略）。
                     "SELECT DISTINCT character_name FROM advise WHERE locale = ?",

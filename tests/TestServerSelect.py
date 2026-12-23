@@ -7,8 +7,8 @@ from ok.feature.Box import Box  # 检测框对象，用于构造模拟的区域/
 from ok.task.exceptions import TaskDisabledException  # 任务被停止异常，验证其向上传播。
 from ok.test.TaskTestCase import TaskTestCase  # 导入测试基类。
 
-from src.config import config  # 导入项目配置（含 feature_set 与模板配置）。
 from src.tasks.DailyTask import DailyTask  # 导入继承基类的任务类。
+from tests.support.offline import config
 
 
 class TestServerSelect(TaskTestCase):

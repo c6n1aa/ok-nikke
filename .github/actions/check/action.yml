@@ -1,0 +1,37 @@
+name: Project checks
+description: Verify the delivery lock and run the locked static analysis tools.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version-file: .python-version
+
+    - uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: true
+        cache-dependency-glob: uv.lock
+
+    - name: Check project lock
+      shell: pwsh
+      run: uv lock --check
+
+    - name: Compare delivery dependencies
+      shell: pwsh
+      run: ./.github/scripts/check_requirements.ps1
+
+    - name: Install locked runtime and development tools
+      shell: pwsh
+      run: |
+        $dev = Join-Path $env:RUNNER_TEMP "ok-nikke-dev.txt"
+        uv export --locked --format requirements-txt --no-hashes --only-dev --output-file $dev
+        if ($LASTEXITCODE -ne 0) { throw "Failed to export development dependencies" }
+        uv pip install --system --no-deps -r requirements.txt -r $dev
+
+    - name: Ruff
+      shell: pwsh
+      run: ruff check .
+
+    - name: Pyright
+      shell: pwsh
+      run: pyright

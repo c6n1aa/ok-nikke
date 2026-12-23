@@ -55,7 +55,6 @@ _STORY_POLL_INTERVAL = 0.3
 # 扫荡（关卡详情页「快速战斗」）参数（实机按弹窗动画与结算时长校准）。
 _SWEEP_STAGES = ("1-11", "1-09", "1-07")  # 「扫荡关卡」下拉选项：大多数活动都存在的可重复通关关卡。
 _SWEEP_STAGE_DEFAULT = _SWEEP_STAGES[0]  # 默认扫荡关卡。
-_SWEEP_MAX_ROUNDS = 10  # 扫荡轮次上限（每轮尽量拉满；实机有一轮只消耗 1 次的情况，上限按每日门票留足余量，防死循环）。
 _SWEEP_BATTLE_TIMEOUT = 30  # 快速战斗结算等待上限（秒）：快速战斗直接出结果，无需按普通战斗给足时长。
 _SWEEP_QUICK_BOX = "box_stage_detail_quick_battle"  # 关卡详情页「快速战斗」区域（仅活动关卡有）。
 _SWEEP_PAGE_FEATURE = "custom_quick_battle_page"  # 快速战斗次数选择弹窗的就位特征。
