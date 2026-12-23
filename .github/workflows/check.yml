@@ -22,7 +22,7 @@ jobs:
       - name: Offline regression tests
         shell: pwsh
         run: |
-          foreach ($suite in 'TestScreenRegistryIntegrity', 'TestEventStage', 'TestUpdateScript', 'TestUpdateConfig', 'TestReleaseNotes') {
+          foreach ($suite in 'TestScreenRegistryIntegrity', 'TestEventStage', 'TestUpdateScript', 'TestUpdateConfig', 'TestReleaseNotes', 'TestCnbMirror') {
               python -m unittest "tests.$suite"
               if ($LASTEXITCODE -ne 0) { throw "$suite failed" }
           }

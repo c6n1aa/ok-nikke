@@ -23,10 +23,10 @@ ok-nikke/
 
 ## 发布相关文件
 
-提交 PR 时，`.github/workflows/check.yml` 以只读权限检查依赖、静态分析、标注引用、活动解析、更新与发布说明。PR 和版本标签共用 `.github/actions/check`，校验 `uv.lock` 与交付依赖行，按锁定版本分别执行 Ruff 和 Pyright。只有推送 `v*` 标签才运行完整测试与发布流程。
+提交 PR 时，`.github/workflows/check.yml` 以只读权限检查依赖、静态分析、标注引用、活动解析、更新、发布说明与镜像同步。PR 和版本标签共用 `.github/actions/check`，校验 `uv.lock` 与交付依赖行，按锁定版本分别执行 Ruff 和 Pyright。只有推送 `v*` 标签才运行完整测试与发布流程。
 
 - `.github/workflows/build.yml` 在推送 `v*` 标签后运行静态检查和逐文件测试，再准备内置 Python、依赖和 MinGit，写入版本与默认更新配置，编译入口程序，生成发布说明，同步 CNB，最后打包便携版并创建 GitHub Release。
-- `deploy.txt`：同步到 CNB 国内镜像仓库的文件清单（`src`、`main.py`、`update.py`、`launcher`、`assets` 等）。镜像仓库与 GitHub 同 tag，供 CN 用户应用内更新。
+- `.github/scripts/sync_cnb.py` 以发布标签的完整 Git 文件树为准，只将 `changelog/<tag>.md` 替换或补写为 CI 生成的发布说明。下一次发布会从 CNB 的 `main` 移除源码中已删除的文件，保留镜像提交历史和旧标签。未提交的构建产物不会同步。重复发布同名标签时，内容一致则跳过，内容不同则停止。
 - `launcher/`：入口 shim 源码（`launcher.c` / `launcher.manifest` / `launcher.rc`）与构建脚本 `build.py`（MinGW 或 MSVC 自动探测）。改图标/提权行为后需重新发版——**入口 exe 与 `python/`、`git/` 都无法通过 git 更新**。
 - `update.py` 用标准库实现应用内更新。拉取目标标签后，先按需执行 `pip install --no-deps`，再检出代码、写入版本号并重启应用。`--list-tags` 用于检查更新。
 - `.github/scripts/release_notes.py`：Release 正文与更新日志生成（纯标准库）——默认输出完整 Release 正文，`--changelog-only` 只输出「更新日志」正文（`deploy` 生成 `changelog/<tag>.md` 用，见下节）。
@@ -65,7 +65,7 @@ GitHub Release 的正文不再写死：CI 在创建 Release 前用 `.github/scri
 4. **只对正式版提示**：含 `-` 的预发布（如 `v0.2.0-beta.1`）不亮导航徽标、不进版本下拉（判定见 `src/update_config.py` 的 `is_prerelease`，与 `update.py` 的 `version_key` 同源）；需要试预发布的用户到 Release 页手动下载。版本下拉只列最近 5 个正式版（`update_config.selectable_versions` / `MAX_VERSION_OPTIONS`），排除当前版本，选中更旧的版本按钮变「降级」。
 5. **更新说明**由「关于」页离线读取。`src/update_config.py` 从 `changelog/<tag>.md` 提取更新日志并转成纯文本。GitHub 标签缺少该文件时，通过 GitHub 更新的用户看不到日志。CNB 同步时会写入 CI 生成的发布说明。
 
-**发布时务必注意**：框架升级必须同时 bump `pyproject.toml` 并重新 `uv lock` + `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt` 生成 `requirements.txt`，与 tag 一起提交；否则 tag 里的 lock 仍是旧版本，用户界面上显示已更新、框架却没升级。`version.txt` 与 `version.txt.prev` 不要提交、不要加进 `deploy.txt`。
+**发布检查**　升级框架时同步修改 `pyproject.toml`，运行 `uv lock` 和 `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt`，将两份锁文件随发布代码提交。`version.txt` 和 `version.txt.prev` 由构建与更新流程维护，不入仓。
 
 ## 调整构建配置
 

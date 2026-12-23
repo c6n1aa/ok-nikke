@@ -113,52 +113,7 @@ jobs:
       - name: Sync to CNB mirror
         env:
           CNB_DEPLOY_TOKEN: ${{ secrets.CNB_DEPLOY_TOKEN }}
-        run: |
-          # 按 deploy.txt 清单推送文件与同名 tag 到 CNB 镜像
-          $tag = "${{ github.ref_name }}"
-          $mirrorUrl = "https://cnb:$env:CNB_DEPLOY_TOKEN@cnb.cool/c6n1aa/ok-nikke"
-          $work = Join-Path $env:RUNNER_TEMP "cnb-mirror"
-          Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-          git clone "$mirrorUrl" $work
-          Set-Location $work
-
-          if (-not (git rev-parse --verify HEAD 2>$null)) {
-            git checkout --orphan main
-          }
-
-          $srcRoot = $env:GITHUB_WORKSPACE
-          Get-Content (Join-Path $srcRoot "deploy.txt") |
-            Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') } |
-            ForEach-Object {
-              $entry = $_.Trim().Trim('/')
-              $src = Join-Path $srcRoot $entry
-              if (Test-Path $src) {
-                Copy-Item $src $work -Recurse -Force
-              }
-            }
-
-          # 镜像没有 Release，正文补成 changelog/<tag>.md 供应用内离线读取
-          New-Item -ItemType Directory -Path (Join-Path $work 'changelog') -Force | Out-Null
-          Copy-Item (Join-Path $srcRoot 'release_notes.md') (Join-Path $work "changelog/$tag.md") -Force
-
-          Get-ChildItem $work -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $work 'launcher/build-stamp') -Recurse -Force -ErrorAction SilentlyContinue
-
-          git add -A
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "No changes to sync to CNB mirror."
-          } else {
-            git commit -m "release $tag"
-          }
-          git tag -f "$tag"
-          git push origin HEAD
-          git push origin "$tag" -f
-
-          # 缺 tag 时应用内更新会静默失败
-          $remoteTag = git ls-remote --tags "https://cnb.cool/c6n1aa/ok-nikke" "refs/tags/$tag"
-          if (-not $remoteTag) { throw "CNB 镜像上不存在 tag $tag，应用内更新会失败" }
-          Write-Host "CNB mirror has tag $tag"
+        run: python .github\scripts\sync_cnb.py
 
       - name: Package portable zip
         run: |
