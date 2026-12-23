@@ -68,6 +68,14 @@ Notes:
 - While a task runs, the app pauses automatically when the game window loses focus or is not in the foreground, and resumes when it comes back.
 - See the documentation [Quick start](docs/en/getting-started.md) for more usage details and common issues.
 
+## 🔒 Privacy and network access
+
+This project collects no usage statistics or crash reports and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default.
+
+- The app checks GitHub or CNB for updates at startup or when you request a check.
+- It fetches the official event calendar and images as needed at startup or during event tasks.
+- It downloads the selected version and required dependencies after you confirm an upgrade or downgrade.
+
 ## 📝 TODO
 
 - [ ] i18n
