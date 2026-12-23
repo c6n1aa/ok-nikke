@@ -1,75 +1,25 @@
 ---
 name: ok-script-i18n
-description: Add, sync, repair, and compile gettext translations for ok-script Python task classes and task metadata. Use when Codex needs to translate or internationalize BaseTask and TriggerTask names, descriptions, default_config keys or values, config_description help text, config_type options, OCR-facing UI strings, or locale-specific ok.po catalogs in ok-script style projects.
+description: 按明确要求为 ok-nikke 添加、校对、同步或编译 gettext 词条，涵盖应用 UI 的 ok.po 和游戏画面识别的 ocr.po。普通任务开发不自动翻译。
 ---
 
-# OK Script i18n
+# 翻译与编译
 
-## Overview
+按需求确定词条、语种和用途，检查 `i18n/<locale>/LC_MESSAGES/` 的现有文件及 `src/patches/language.py` 支持的语种。
 
-Use this skill for gettext translation work in ok-script projects that keep catalogs under `i18n/<locale>/LC_MESSAGES/`. It complements `$ok-script-tasks`: create task behavior with the task skill, then use this skill to keep task UI strings translated and compiled.
+- `ok.po` 用于应用 UI，包括任务名、说明、配置标签、选项、按钮和帮助。只翻译显示文本，保持持久化配置键不变。除非明确要求，不收录纯日志。
+- `ocr.po` 用于游戏画面中实际参与匹配的文字。核对目标语种的游戏截图、官网或可靠资料，不猜测专有名词。无法核实的新增 OCR 词条保留空 `msgstr`，避免错误匹配。
+- `msgid` 与源码一致。保留占位符、快捷键、必要标点、已有翻译、注释、标志和顺序。仅在请求修订时改已有译文。简体和繁体中文分别处理。
 
-Two domains live in that folder, both handled the same way:
+## 工具
 
-- `ok.po` — the application's own UI (task names, descriptions, config labels, options, help text).
-- `ocr.po` — text rendered by the game client and matched through OCR (screen/tab titles, buttons, prompts). Only add entries the project actually matches on; a wrong translation means the match never hits, so leave `msgstr` empty when the target-language wording is not verified.
-
-## Workflow
-
-1. Inspect the target task file and collect user-facing task metadata:
-   - `self.name`
-   - `self.description`
-   - keys and string values in `self.default_config`
-   - string values in `self.config_description`
-   - dropdown, multi-selection, list, and button option strings in `self.config_type`
-   - OCR text lists only when they are user-visible or intended to be localized
-2. Discover locales by listing `i18n/*/LC_MESSAGES/ok.po`.
-   Do not hard-code a fixed language list.
-3. Check whether each source string already exists in every catalog.
-4. Add missing `msgid` blocks to every locale.
-   Preserve existing `msgstr` values unless the user asks to revise translations.
-5. Translate missing entries into every locale present in the repo.
-6. Compile every changed catalog into `.mo`.
-7. Verify catalog syntax and check for duplicate `msgid` entries.
-
-## Helper Script
-
-Use `scripts/task_i18n_helper.py` when helpful:
+在仓库根目录运行。按需替换任务路径。扫描只能提取部分字面量，常量、动态文本和跨文件引用还需查源码。
 
 ```powershell
-.\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py scan --task src\task\DailyTask.py
-.\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
-.\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py compile --i18n i18n
+$helper = '.agents\skills\ok-script-i18n\scripts\task_i18n_helper.py'
+.\.venv\Scripts\python.exe $helper scan --task src\tasks\DailyTask.py
+.\.venv\Scripts\python.exe $helper check
+.\.venv\Scripts\python.exe $helper compile
 ```
 
-- `compile` walks the whole `i18n` tree and compiles **every** `.po` (`ok.po` and `ocr.po`) to the matching `.mo`, refuses to run when a catalog has duplicate `msgid` entries, and adds space-stripped duplicates for English catalogs (OCR often drops spaces, and the framework looks the string up a second time without spaces).
-- `check` only validates: duplicate `msgid` entries across every catalog.
-
-The scanner is a helper, not a substitute for reading the task. It finds common literal strings but can miss values built through constants, imports, f-strings, comprehensions, or helper functions.
-
-## Catalog Rules
-
-- Keep `msgid` exactly equal to the source string used by the code.
-- Append new entries near the end if the catalog is not otherwise sorted.
-- Do not add log-only strings unless the user explicitly asks.
-- Focus on GUI-visible task metadata, config labels, config options, and help text.
-- Empty `msgstr` is acceptable only when that locale intentionally falls back to the source language.
-- Preserve translator comments, flags, previous `msgid` data, and existing entry order when possible.
-- After editing `.po`, always compile `.mo`.
-
-## Translation Guidance
-
-- Prefer concise UI text over literal word-for-word translation.
-- Keep placeholders, punctuation required by code, and hotkey names unchanged.
-- Keep config keys stable when they are persisted in JSON. Translate the catalog entry for display, not the Python key, unless the project already stores localized keys.
-- For Chinese locales, distinguish Simplified (`zh_CN`) and Traditional (`zh_TW`) when both catalogs exist.
-- For option lists, translate each option string that appears in the UI.
-- Never invent literal translations for in-game proper nouns (character names, factions, items, stages, skills, modes, in-game UI terms, etc.). Search the web for the official name used in the target language — the localized game client, the official site, or an official/community wiki — and use that. If no authoritative translation can be found, keep the original term instead of guessing.
-
-## Integration With Task Work
-
-When adding or modifying an ok-script task:
-
-1. First use `$ok-script-tasks` to implement the task and identify user-facing strings.
-2. Then use `$ok-script-i18n` to sync gettext catalogs for those strings.
-3. Compile catalogs and include changed `.po` and `.mo` files in the final change summary.
+`check` 检查重复 `msgid`。修改 `.po` 后必须运行 `compile`，它遍历两个域的全部词典，拒绝重复键，并为英文词典生成去空格的匹配变体。核对 `.po` 和 `.mo` 的实际改动，在交付时说明未核实的词条。

@@ -22,9 +22,7 @@ icons
 launcher
 main.py
 main_debug.py
-mkdocs.yml
 pyproject.toml
-requirements-docs.txt
 requirements.txt
 run_tests.ps1
 scripts

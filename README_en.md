@@ -76,6 +76,10 @@ This project collects no usage statistics or crash reports and leaves the upstre
 - It fetches the official event calendar and images as needed at startup or during event tasks.
 - It downloads the selected version and required dependencies after you confirm an upgrade or downgrade.
 
+## 🗑️ Uninstall
+
+Delete the entire application folder.
+
 ## 📝 TODO
 
 - [ ] i18n

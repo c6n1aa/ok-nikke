@@ -20,12 +20,12 @@ Task classes declare their UI through attributes; no manual widgets:
 
 | Attribute | Description |
 | --- | --- |
-| `name` / `description` | Task name and description, written in Simplified Chinese directly (this project does not i18n task strings) |
+| `name` / `description` | Write the task name and description in Simplified Chinese. Translate only when requested. |
 | `default_config` | Default values of config items |
 | `config_type` | Widget type of each config item (drop-down, boolean, numeric, text, multi-select, etc.) |
 | `done_keys` | Completion-state keys and periods, e.g. `{"harvest": "day"}`; pure orchestrator/debug tasks omit it |
 
-Automation logic goes in `run()`. Adding a new `config_type` requires a matching branch in the `ConfigItemFactory` factory.
+Automation logic goes in `run()`. Prefer widget types supported by the upstream `ConfigItemFactory`. Add new types through `src/patches/` or an upstream change.
 
 ## Task Conventions
 
@@ -72,6 +72,4 @@ Tests live under `tests/`, named `TestXxxTask.py` to match `src/tasks/XxxTask.py
 
 ## AI-Assisted Development
 
-The repository includes Agent Skills: `$ok-script-tasks` (create/modify/register task classes), `$ok-script-codegen` (generate `run()` logic from requirements or screenshots), `$ok-script-i18n` (sync translations).
-
-Recommended flow: write a brief following the [task brief template](task_brief_template.md) (screens, flow tree, failure handling), let the Codegen skill generate the code, then add tests.
+Give `$nikke-task` your requirements, screenshots, or a [task brief](task_brief_template.md) to implement and register the task and add offline tests. Use `$ok-script-i18n` when you need translations.

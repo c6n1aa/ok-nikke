@@ -1,121 +1,59 @@
 ---
 name: deploy
-description: Create the next annotated version tag for validated local changes and push the commit and tag to the publishing remote (GitHub origin), which triggers the CI release build. Use when the user asks to deploy, release, publish a version, create or push a release tag, run `deploy` for a stable release, `deploy beta` for a beta prerelease, or `deploy alpha`/`release alpha` for an alpha prerelease. Do not use for routine commits, pushes, or branch merges that do not create a release tag.
+description: 为 ok-nikke 创建并推送正式版、beta 或 alpha 的带注释版本标签，触发 GitHub Actions 发布。用于明确要求发版、deploy 或创建发布标签的场景。普通提交、推送和合并不使用此技能。
 ---
 
-# Deploy
+# 发布 ok-nikke
 
-Use this workflow to turn validated local changes into one commit and one annotated version tag, then push both to `origin`. This workflow always creates a version tag: for plain commits, pushes, or branch merges without a release tag, do not use it. If the user explicitly requests a local-only deployment, stop after creating the local tag.
+发布目标是 `origin`。用户指定仅本地时，在验证本地标签后停止。构建、上传便携包和同步 CNB 由 CI 完成。发布机制与兼容性见 [发布文档](../../../docs/release.md)。
 
-## Repository facts (ok-nikke)
+## 发布前
 
-- Pushing a `v*` tag runs `.github/workflows/build.yml`: install runner deps → static checks (`ruff check .` + `pyright`) → per-file tests (`run_tests.ps1`, 20-minute step timeout) → download python-build-standalone and MinGit → install `requirements.txt` into the package interpreter (`--no-deps`) → write `version.txt` and `configs/update.json` → build the entry exe → generate the release notes (`.github/scripts/release_notes.py`, which prefers the committed `changelog/<tag>.md`) → sync the CNB mirror (asserts the tag exists and writes those notes into the mirror as `changelog/<tag>.md`) → zip the single portable package → create the GitHub Release. **Never build or upload release artifacts by hand.** The workflow has no `workflow_dispatch`, so a failed build can only be retried by re-pushing the same tag.
-- The entry exe step enters the VS DevShell first and throws if `vswhere.exe` is missing; `launcher/build.py` itself prefers MinGW and falls back to MSVC, and verifies the linked exe keeps the `requireAdministrator` manifest without an `asInvoker` conflict.
-- CI pushes the CNB mirror with the `CNB_DEPLOY_TOKEN` secret; `origin` is the only remote configured locally. Never push CNB manually.
-- The release artifact is one portable zip. `python/`, `git/` and the entry exe cannot be delivered by git updates: when a release changes `launcher/`, the release notes must tell users to re-download the package - `release_notes.py` detects that change and adds the bullet itself. A **package-layout** change is not detected by anything, so that bullet has to be written by hand. Update notes live in `changelog/<tag>.md`, which this workflow generates on **every** release (step 6) so the file ships inside the tag: in-app updates read it offline (About → the "Update success" card), CI turns it into the GitHub Release body, and the CNB mirror gets its own copy because mirrors have no releases. See `docs/release.md`.
-- In-app updates track **stable tags only**. Tags containing `-` are published as GitHub prereleases and synced to CNB, but they never raise the update badge and never appear in the version dropdown (`src/update_config.py`, `is_prerelease`). The dropdown itself lists the five most recent stable tags (`selectable_versions` / `MAX_VERSION_OPTIONS`). Prereleases are manual-download only.
-- Old packages update themselves with **the `update.py` inside the installed package**, then check out the target tag. Keep `update.py` at the package root and keep its CLI (`--target` / `--list-tags` / `--wait-pid`) compatible, or old packages cannot update to this tag.
-- When the framework version changes, bump `pyproject.toml` and re-run `uv lock` + `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt` so the tag ships the new `requirements.txt`; otherwise users update the app but keep the old framework. Details in `docs/release.md`.
-
-## Verification before tagging
-
-Run everything CI runs before it publishes anything - static checks first, then the repository's per-file test loop:
+1. 检查 `git status --short --branch`、待发差异、已暂存内容和将要推送的提交。遵循根目录 AGENTS.md 的英文提交规范。只纳入本次发布范围，避免夹带已有暂存项。范围不明确时先核实。
+2. 检查依赖变更是否同步到 `uv.lock` 和 `requirements.txt`。保持包根目录 `update.py` 的 `--target`、`--list-tags`、`--wait-pid` 兼容旧包。
+3. 依次运行以下命令。每步检查退出码，失败时先处理，不继续提交、打标签或推送。用户明确接受失败或跳过全量测试时，仍运行受影响的测试并说明未验证项。
 
 ```powershell
+uv lock --check
+.\.github\scripts\check_requirements.ps1
 .\.venv\Scripts\ruff.exe check .
 .\.venv\Scripts\pyright.exe
 .\run_tests.ps1
 ```
 
-Call `run_tests.ps1` instead of re-typing the loop, so the two cannot drift. CI runs exactly these: `ruff check .` + `pyright`, then `run_tests.ps1` with a 20-minute step timeout. Measured on this machine: the full loop is about 5.5 minutes across 32 test files, and one heavy file such as `tests/TestDailyTask.py` takes about 110 seconds on its own.
+## 计算版本
 
-Stop before committing or tagging if it fails, unless the user explicitly accepts the failure. If the user explicitly tells you to skip the local full run, say so in the final report and still run the test files the change touches.
+`deploy` 默认使用 `release`，预发布改用 `beta` 或 `alpha`。预发布只提供手动下载。取回标签后用脚本同时核对本地和远端。查询失败不得猜测版本。
 
-## Variants
+```powershell
+git fetch --tags origin
+$channel = 'release'
+$tag = .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py $channel --remote origin
+```
 
-- `deploy` or `deploy release`: create a stable tag, such as `v0.1.1`.
-- `deploy beta`: create a beta tag, such as `v0.1.2-beta.1`.
-- `deploy alpha` or `release alpha`: create an alpha tag, such as `v0.1.2-alpha.1`.
+确认脚本成功且 `$tag` 是单个新版本号。检查同名日志是否已有手写内容，避免覆盖。
 
-Stable versions increment the patch number of the latest stable `vMAJOR.MINOR.PATCH` tag. For alpha and beta independently:
+## 提交与更新日志
 
-- Continue an unreleased prerelease line by incrementing its suffix, for example `v0.1.2-beta.1` to `v0.1.2-beta.2`.
-- If no prerelease exists for a version beyond the latest stable release, begin the next patch at `.1`, for example stable `v0.1.1` creates `v0.1.2-beta.1`.
-- Treat a prerelease whose base version has already been released as closed; start the following patch rather than tagging a prerelease after its stable release.
+1. 按文件暂存并检查 `git diff --cached`，创建本次发布提交，确认 `HEAD` 正确。没有待提交改动时，直接从已确认的发布目标生成日志，单独提交新增日志，不创建空提交。
+2. 脚本只读取已提交历史。打标签前为每个版本生成随包分发的日志。
 
-Use `scripts/next_tag.py` (in this skill directory: `<repo>\.agents\skills\deploy\scripts\next_tag.py`; the IDE-side copy lives in `<repo>\.codebuddy\skills\deploy\scripts\`) to calculate tags; it ignores tags outside these formats.
+```powershell
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --changelog-only --out "changelog/$tag.md"
+```
 
-## Workflow
+3. 检查日志。用户明确要求撰写更新日志时，用面向玩家的简体中文改写，按需使用 `#### 新功能`、`#### 性能优化`、`#### 问题修复`，省略内部变更和外层标题。关联问题写作 `（#12）`，确实解决时在提交正文使用 `Closes #12`。保留启动器变更的重新下载提示，包布局变更时手动补充。
+4. 只暂存 `changelog/$tag.md` 并核对差异。若本节第 1 步创建了尚未推送的发布提交，用 `git commit --amend --no-edit` 合入。否则单独提交日志。禁止改写已推送的提交。
 
-1. Inspect the worktree with `git status --short --branch` and inspect the relevant diff.
-   Do not include unrelated user changes in the deployment commit. If the intended commit contents are ambiguous, confirm them before staging.
-2. Confirm the changes are ready to ship with the verification loop above. If verification fails, stop before committing or tagging unless the user explicitly accepts the failure.
-3. Read the most recent non-merge commit subject before composing the new message:
+## 打标签与推送
 
-   ```powershell
-   git log --no-merges -1 --format=%s
-   ```
+逐步执行并验证。先检查 `git show --stat HEAD` 及 `git show "HEAD:changelog/$tag.md"`，确认提交和日志正确后再创建带注释标签。
 
-   Write a concise commit message describing the staged changes in the same natural language as that subject. This repository's recent subjects are English `type(scope): subject` - keep that style. Preserve a recognizable local style when practical.
-4. Calculate the tag before committing, selecting `release`, `beta`, or `alpha` from the user's command. Include the publishing remote so local and published tag names are both considered without overwriting an existing local tag:
+```powershell
+git tag -a $tag -m $tag
+git rev-parse HEAD "refs/tags/$tag^{commit}"
+```
 
-   ```powershell
-   .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py release --remote origin
-   .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py beta --remote origin
-   .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py alpha --remote origin
-   ```
+两个提交哈希必须一致。仅本地发布到此为止。正常发布执行 `git push origin HEAD "refs/tags/$tag"`，核对远端分支和标签指向。遇到冲突或部分推送失败，先核对远端状态，不强推、不移动或删除已发布标签。
 
-   If no repository `.venv` exists, run the script with available Python. If remote tag lookup fails, stop before creating a version tag rather than guessing from stale local tags.
-5. Stage only the intended files, inspect `git diff --cached`, then create the commit:
-
-   ```powershell
-   git add -- <intended-files>
-   git diff --cached --stat
-   git commit -q -m "<subject>" -m "<body paragraph>" -m "<more detail>"
-   ```
-
-   Pass the message as repeated `-m` arguments with plain ASCII text: PowerShell here-strings get mangled when the command is transported, and a broken message makes `git commit` fail while the rest of the chain keeps running. Do not create an empty commit unless the user explicitly requests it.
-6. Generate `changelog/<tag>.md` from that commit and amend it into the same commit, on every release, so the file ships inside the tag (the About page reads it offline after an in-app update, and CI turns it into the Release body):
-
-   ```powershell
-   git fetch --tags origin
-   .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag <calculated-tag> --changelog-only --out changelog/<calculated-tag>.md
-   git add -- changelog/<calculated-tag>.md
-   git commit -q --amend --no-edit
-   ```
-
-   - `.github/scripts/release_notes.py` reads committed history only (`git log <previous tag>..HEAD`); uncommitted work is invisible to it. That is why the changelog is generated **after** the commit above and amended into it - do not generate it before committing. Amending keeps the release at one commit, and it is safe because nothing has been pushed yet.
-   - The tag does not exist yet, so the script renders `<previous tag>..HEAD` and appends a re-download bullet only when `launcher/` changed (the sole entry in `LAUNCHER_PATHS`); a package-layout change is not detected.
-   - **Only when the user explicitly asks for release notes** ("deploy 并生成更新日志", "write the release notes"), rewrite that file instead of shipping the raw generated list: players-facing Chinese, what they can now do, what got better, what was broken and is fixed. Group bullets under the headings the script generates - `#### 新功能` / `#### 性能优化` / `#### 问题修复` (`SECTION_TITLES` in `release_notes.py`) - so hand-written and auto-generated releases read alike; that level nests under the generated `### 更新日志`, and never add a `### 更新日志` heading yourself. Do not copy commit titles or file names, and drop internal-only work (docs, CI, tests, refactors) unless users can notice it. `git log --no-merges --format=%s <previous-tag>..HEAD` and `git diff <previous-tag>` show the scope.
-     - When a change answers a GitHub issue, end the bullet with `（#12）` - GitHub links it automatically - and mention it in the commit body (`Closes #12`) so the issue closes once the commit reaches the default branch.
-     - Call out anything users must do as its own bullet, e.g. re-download the complete portable package when `launcher/` changed (the generated version adds that bullet for you) or when the package layout changed (nothing detects that - write it yourself).
-   - Optional sanity check: `.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag <tag> --out release_notes.md` renders the full release body from the file (`release_notes.md` is git-ignored).
-7. Verify the commit exists and carries the changelog, **then** create the annotated tag as a separate command:
-
-   ```powershell
-   git log --oneline -1
-   git show --stat --oneline HEAD
-   git tag -a "<calculated-tag>" -m "<calculated-tag>"
-   git show --no-patch --decorate HEAD
-   ```
-
-   Never tag a previous commit because the commit step failed silently. `git show --stat HEAD` must list `changelog/<tag>.md`: an `--amend` with nothing staged rewrites the commit without adding the file.
-8. Push the commit and annotated tag to `origin`, unless the user explicitly requested local-only operation:
-
-   ```powershell
-   git push origin HEAD "<calculated-tag>"
-   ```
-
-   Verify the push succeeded before reporting the deployment complete.
-9. Report the commit subject, tag, remote, and whether the push succeeded. CI publishing (release assets plus the CNB mirror tag) is a separate, slower step: report it as pending until the workflow finishes.
-
-## Guardrails
-
-- Never rewrite, move, or delete a published tag. `git tag -f` also erases the previous target, so record the old commit first (`git rev-parse <tag>^{commit}`) if a tag must ever be replaced.
-- Never create a tag or push when the commit step did not succeed - verify `git log --oneline -1` first.
-- Keep the step 6 amend before the tag and the push: never amend a commit that has already been pushed.
-- Re-pushing the same tag starts a second workflow run for that tag; both runs publish to the same Release, and the later one wins. After a corrected push, wait for **all** runs to finish and confirm which one landed (release notes text or asset timestamps) instead of assuming.
-- Never include merge commits when choosing the commit-message language.
-- Never infer a successful release from a local tag alone; report push success separately from CI publishing.
-- Do not push when the user explicitly requests a local-only commit or tag.
-- Keep stable, beta, and alpha numbering independent except that the latest stable release closes older or equal prerelease base versions.
+报告提交、标签、推送结果及 CI 状态。构建尚未结束时标明待完成。失败时检查对应工作流日志，重跑前先确认已有 Release 和 CNB 标签状态。

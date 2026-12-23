@@ -1,7 +1,6 @@
 # Task Brief: <task name> (onetime / trigger)
 
-Generate this task following the ok-script-tasks / ok-script-codegen skills and AGENTS.md conventions.
-(Convention rules, code style, and testing all follow the skills and AGENTS.md; this file only contains task-specific info.)
+Use `$nikke-task` and follow AGENTS.md to implement and test this task. Include only task-specific details in the brief.
 
 ## Basic Info
 
@@ -13,7 +12,7 @@ Generate this task following the ok-script-tasks / ok-script-codegen skills and 
 
 ## Screens & Features
 
-(Screens go into `SCREENS` in `src/screens.py` first; only task-private screens use `register_screen`. One per line; reference screens as `[screen_name]` in the flow.)
+(Register all screens in `SCREENS` in `src/screens.py`. List one per line and reference them as `[screen_name]` in the flow.)
 
 - `<screen_name>(<Chinese name>)` = detection: `features` (coco features, all must match) / `keywords` (OCR keywords, any match, with `ocr_box` to bound the region)
 - Special small templates: `assets/template/xxx.png` (matched via `find_scaled_template` at runtime)
@@ -35,9 +34,9 @@ implements them per the right-hand column:
 | `wait [screen]` | `wait_screen("<screen_name>")`; the screen must be defined under "Screens & Features" |
 | `OCR <region> contains/lacks "<keyword>"` | keyword detection via OCR bounded by that region (`ocr_box`) |
 | `battle wait` | base helper `wait_battle_finish(...)`; detect-only, follow-up actions written in the tree |
-| `mark_done("<key>")` | base-class completion marking; the key must appear in done_keys under "Basic Info" |
+| `mark_done(key, period)` | Use the same key and period (`day`, `week`, or `month`) as in `done_keys` and `is_done(key, period)`. |
 | `<region> y+0.1 click` | click with a relative y offset on top of that box |
-| `check <region> enabled` | `is_feature_enabled("<box>")`, whether the UI element is enabled (highlighted in color) |
+| `check <region> enabled` | `self.is_feature_enabled(self.get_box_by_name("box_xxx"))` checks whether the element in the given `Box` is highlighted. |
 | `dismiss popups` | `dismiss_all_popups(...)`; clear notice/overlay popups (`wait_for_popup=False` when none expected) |
 | `box [region]` | `get_box_by_name("box_xxx")`; a `box_`-prefixed pure coordinate region (already scaled by resolution) |
 | `wait until <condition> holds/gone` | `wait_until(lambda: <condition>, time_out=…)`; button enabled/disabled state flip |
@@ -58,7 +57,7 @@ Incremental writing works well: write sub-flow 1 first, generate & verify, then 
 
 ```
 ### Main flow
-1. Sub-flow: <nameA> (see below) → mark_done("<keyA>")
+1. Sub-flow: <nameA> (see below)
 2. Sub-flow: <nameB> (see below)
 3. Wrap-up: summary / notifications
 
@@ -70,7 +69,7 @@ Incremental writing works well: write sub-flow 1 first, generate & verify, then 
 2. Loop …:
    - <condition>? no → next iteration
    - yes → click… → <fragment> → back path
-3. Return → mark_done("<keyA>")
+3. Return → mark_done("<keyA>", "day")
 ```
 
 Or single flow:
@@ -82,7 +81,7 @@ Or single flow:
    - yes → click… → wait [ScreenB] → click…
      - branch condition 1 → action…
      - branch condition 2 → action… (including failure bypass: record state / notify user)
-3. Finish → back path → mark_done("<key>") then end
+3. Finish → back path → mark_done("<key>", "day") then end
 ```
 
 ### Alternative branches (optional)

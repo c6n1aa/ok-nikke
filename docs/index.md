@@ -9,7 +9,15 @@ ok-nikke 是基于 [ok-script](https://github.com/ok-oldking/ok-script) 的《�
 - **输入方式**：`SyntheticTouch` 走合成触控指针（WM_POINTER）绕开游戏输入过滤，需要游戏窗口位于前台。截图优先使用 WGC 后台捕获。任务运行期间游戏窗口失焦或不在前台会自动暂停，切回后继续。
 - **图像识别**：OpenCV 模板匹配（COCO 标注管理素材）结合 onnxocr（PaddleOCR v5 + onnxruntime）识别文字与按钮。
 - **分辨率自适应**：支持 16:9（最低 1600×900），素材以 2560×1440 为基准，按当前分辨率自动缩放匹配。
-- **完成状态**：按日/周记录任务完成情况，避免重复执行。
+- **完成状态**：按日、周或月记录任务完成情况，避免重复执行。
+
+## 隐私与联网
+
+本项目不收集使用统计或崩溃报告，也未启用上游框架的统计功能。图像识别和 OCR 均在本机完成，配置、任务记录、日志和截图默认只保存在本地。
+
+- 启动时自动检查更新，也可手动从 GitHub 或 CNB 查询版本。
+- 启动或执行活动任务时，按需获取官方活动日历和图片。
+- 确认更新或降级后，下载指定版本及所需依赖。
 
 ## 已实现任务
 
@@ -31,4 +39,4 @@ ok-nikke 是基于 [ok-script](https://github.com/ok-oldking/ok-script) 的《�
 ## 从这里开始
 
 - 只想使用：按[快速开始](getting-started.md)下载便携包运行，遇到问题先看其中的「常见问题」。
-- 参与开发：从[开发环境](development.md)开始（源码运行与测试），再按需阅读[应用配置](configuration.md)、[任务开发](tasks.md)、[界面识别与失败恢复](screen-and-recovery.md)、[任务简报模板](task_brief_template.md)、[打包与发布](release.md)与[文档网站](documentation.md)。
+- 参与开发：从[开发环境](development.md)开始（源码运行与测试），再按需阅读[应用配置](configuration.md)、[任务开发](tasks.md)、[界面识别与失败恢复](screen-and-recovery.md)、[任务简报模板](task_brief_template.md)、[打包与发布](release.md)。

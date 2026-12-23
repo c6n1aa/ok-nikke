@@ -110,8 +110,7 @@ class ScreenMixin:
     def register_screen(self, name: str, features=(), keywords=(), ocr_box=None, **extra):
         """注册一个界面及判定条件。
 
-        全局界面已由基类从 src/screens.py 的 SCREENS 加载；本方法是任务的
-        扩展口：可追加任务私有界面，同名调用覆盖全局（或先前）条目。
+        基类用此方法加载 src/screens.py 的 SCREENS。新界面统一在该表中声明。
         扩展字段（absent/priority/min_frames 等）经 **extra 原样并入判定描述。
 
         Args:

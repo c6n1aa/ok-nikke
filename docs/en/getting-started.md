@@ -21,11 +21,11 @@
 - The game must run at a 16:9 resolution of at least 1600×900.
 - Input method: `SyntheticTouch` uses a synthetic touch pointer (WM_POINTER) to bypass the game's input filtering and requires the game window in the foreground.
 - While a task runs, if the game window loses focus or is not in the foreground the app pauses automatically and resumes when the game window comes back, so clicks are not lost.
-- Task switches and settings are all selected in the main window; the app tracks daily/weekly completion and skips already finished tasks.
+- Task switches and settings are all selected in the main window; the app tracks daily, weekly, or monthly completion and skips already finished tasks.
 
 ## In-App Updates
 
-Under "About → App update" you can check for updates and switch the update source (Auto / GitHub / CNB mirror) and the dependency index (Auto / official PyPI / Tsinghua mirror):
+Under "About → App update" you can check for updates and switch the update source (Auto / GitHub / CNB mirror) and the dependency index (Auto / official PyPI / Tsinghua / Alibaba Cloud / Tencent Cloud):
 
 - The update source defaults to "Auto": Chinese systems use the CNB mirror, other systems use GitHub.
 - The index defaults to "Auto": Chinese systems use the Tsinghua mirror, others use official PyPI.

@@ -6,7 +6,7 @@
 （ark、tribe_tower、simulation_room）、CashShopTask.__init__（cash_shop）与
 RaidTask.__init__（coop_* / solo_raid_*）；集中后 DebugTask 与
 current_screen() 能看到全量界面。
-任务仍可用 NikkeBaseTask.register_screen 追加私有界面，同名覆盖全局条目。
+新增界面统一写入 SCREENS，由 NikkeBaseTask 在初始化时加载。
 
 判定语义（NikkeBaseTask._screen_match）：features 全部命中才算命中（与）；
 keywords 任一命中即命中（或）；两者同时配置时再取「与」；ocr_box 仅用于

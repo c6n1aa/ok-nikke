@@ -1,7 +1,6 @@
 # 任务简报：<任务名>（onetime / trigger）
 
-按 ok-script-tasks / ok-script-codegen skill 及 AGENTS.md 约定生成本任务。
-（约定规则、代码风格、测试方式均以 skill 与 AGENTS.md 为准，本文件只写任务特有信息。）
+请使用 `$nikke-task` 并遵循 AGENTS.md 实现和测试本任务。简报只写任务特有信息。
 
 ## 基本信息
 
@@ -13,7 +12,7 @@
 
 ## 屏幕与特征
 
-（界面优先注册进 `src/screens.py` 的 `SCREENS`，仅任务私有界面才用 `register_screen`；一行一个，流程中用 `[屏幕名]` 引用。）
+（界面统一注册到 `src/screens.py` 的 `SCREENS`，一行一个，流程中用 `[屏幕名]` 引用。）
 
 - `<screen_name>(<中文名>)` = 判定：`features`（coco 特征，全部命中）/ `keywords`（OCR 关键词，任一命中，配 `ocr_box` 限区域）
 - 特殊小模板：`assets/template/xxx.png`（运行时用 `find_scaled_template` 缩放匹配）
@@ -33,9 +32,9 @@
 | `等[屏幕名]` | `wait_screen("<screen_name>")`，屏幕须已在「屏幕与特征」节定义 |
 | `OCR <区域> 含/不含 "<关键词>"` | 用 `ocr_box` 限定该区域做关键词判定 |
 | `战斗等待` | 基类 `wait_battle_finish(...)`，只检测不点击，后续动作由流程树写明 |
-| `mark_done("<键>")` | 基类完成状态标记，键须出现在「基本信息」的 done_keys 中 |
+| `mark_done(key, period)` | 键与周期（`day`、`week` 或 `month`）须与 `done_keys` 和 `is_done(key, period)` 一致 |
 | `<区域> y+0.1 点击` | 在该 box 基础上做 y 向相对偏移后点击 |
-| `判断<区域>是否可用` | `is_feature_enabled("<box>")`, 判断 UI 元素是否处于可用（高亮彩色）状态 |
+| `判断<区域>是否可用` | `self.is_feature_enabled(self.get_box_by_name("box_xxx"))`，传入 `Box` 判断元素是否高亮可用 |
 | `清弹窗` | `dismiss_all_popups(...)`，统一清理公告/遮罩弹窗（无弹窗时 `wait_for_popup=False`） |
 | `取框[区域]` | `get_box_by_name("box_xxx")`，box_ 前缀纯坐标区域（已按分辨率缩放） |
 | `等 <条件> 成立/消失` | `wait_until(lambda: <条件>, time_out=…)`，按钮可用/禁用态翻转 |
@@ -56,7 +55,7 @@
 
 ```
 ### 主流程
-1. 子流程：<名称A>（见下）→ mark_done("<键A>")
+1. 子流程：<名称A>（见下）
 2. 子流程：<名称B>（见下）
 3. 收尾：汇总/通知等
 
@@ -68,7 +67,7 @@
 2. 循环 …：
    - <判定>？否 → 下一轮
    - 是 → 点击… → 引用<片段名> → 返回路径
-3. 结束返回 → mark_done("<键A>")
+3. 结束返回 → mark_done("<键A>", "day")
 ```
 
 或单流程：
@@ -80,7 +79,7 @@
    - 是 → 点击… → 等[屏幕B] → 点击…
      - 分支条件1 → 动作…
      - 分支条件2 → 动作…（含失败旁路：记录状态/通知用户）
-3. 结束 → 返回路径 → mark_done("<键>") 后结束
+3. 结束 → 返回路径 → mark_done("<键>", "day") 后结束
 ```
 
 ### 替代分支（可选）

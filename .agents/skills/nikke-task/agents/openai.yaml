@@ -1,0 +1,4 @@
+interface:
+  display_name: "NIKKE 任务开发"
+  short_description: "开发和测试 NIKKE 自动化任务、界面识别与导航恢复"
+  default_prompt: "请使用 $nikke-task 根据需求或截图实现任务，并补充离线测试。"

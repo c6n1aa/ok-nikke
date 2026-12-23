@@ -4,7 +4,7 @@ For developers: running from source, running tests, and the developer documentat
 
 ## Run from Source
 
-Only Python 3.12 is supported (other versions untested):
+Use PowerShell 7 and Python 3.12 for local development. Run `uv sync` to create the project virtual environment.
 
 ```powershell
 git clone https://github.com/c6n1aa/ok-nikke.git
@@ -39,6 +39,5 @@ Once the environment is ready, continue as needed:
 3. [Screen recognition & failure recovery](screen-and-recovery.md): core conventions for task development; read before writing tasks.
 4. [Task brief template](task_brief_template.md): drive AI task code generation with a brief.
 5. [Packaging and release](release.md): tag-triggered portable package releases.
-6. [Documentation site](documentation.md): local preview and GitHub Pages deployment.
 
-The repository includes Agent Skills: `ok-script-tasks` (create/modify/register task classes), `ok-script-codegen` (generate `run()` logic from descriptions or screenshots), `ok-script-i18n` (sync translations), and `deploy` (cut release tags).
+The repository includes three agent skills. Use `nikke-task` to develop and test tasks, `ok-script-i18n` to translate and compile catalogs, and `deploy` to publish a release.

@@ -6,7 +6,7 @@
 
 ### 注册界面
 
-全局界面统一注册在 `src/screens.py` 的 `SCREENS`（`NikkeBaseTask.__init__` 自动加载，含大厅 `lobby`，不要重复注册）。**新增界面一律先加进 `SCREENS`**（追加在末尾）；`register_screen(name, features=(), keywords=(), ocr_box=None, **extra)` 仅用于极少的任务私有界面（同名覆盖全局条目）。
+所有界面统一在 `src/screens.py` 的 `SCREENS` 中声明。`NikkeBaseTask.__init__` 自动加载整张表（含大厅 `lobby`），不要在任务中调用 `register_screen()`。
 
 注册是**可选**的：仅在需要识别/等待某界面（`is_screen`/`wait_screen`/`assert_screen`，或作为恢复目标）时才注册；好友、邮箱等临时弹层与只点几次的简单任务不需要注册。
 

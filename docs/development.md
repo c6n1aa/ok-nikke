@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-仅支持 Python 3.12（其他版本未测试）：
+本地开发使用 PowerShell 7 和 Python 3.12。运行 `uv sync` 创建项目虚拟环境。
 
 ```powershell
 git clone https://github.com/c6n1aa/ok-nikke.git
@@ -39,6 +39,5 @@ uv sync
 3. [界面识别与失败恢复](screen-and-recovery.md)：任务开发的核心约定，写任务前必读。
 4. [任务简报模板](task_brief_template.md)：用简报驱动 AI 生成任务代码。
 5. [打包与发布](release.md)：tag 触发的便携包发布流程。
-6. [文档网站](documentation.md)：本地预览与 GitHub Pages 部署。
 
-仓库内置 Agent Skills：`ok-script-tasks`（创建/修改/注册任务类）、`ok-script-codegen`（根据需求或截图生成 `run()` 逻辑）、`ok-script-i18n`（同步翻译）、`deploy`（发版打 tag）。
+仓库内置三个 Agent Skills，分别用于开发和测试任务（`nikke-task`）、翻译与编译词条（`ok-script-i18n`）和发布版本（`deploy`）。

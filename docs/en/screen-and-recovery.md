@@ -6,7 +6,7 @@ The unified constraint for task development: `NikkeBaseTask` (`src/tasks/NikkeBa
 
 ### Registering screens
 
-Global screens are registered centrally in `src/screens.py` under `SCREENS` (auto-loaded by `NikkeBaseTask.__init__`, including the lobby; do not re-register). **New screens always go into `SCREENS` first** (appended at the end); `register_screen(name, features=(), keywords=(), ocr_box=None, **extra)` is reserved for the rare task-private screens (same name overrides the global entry).
+Define all screens in `SCREENS` in `src/screens.py`. `NikkeBaseTask.__init__` loads the registry, including `lobby`. Do not call `register_screen()` in individual tasks.
 
 Registration is **optional**: register only when you need to detect/wait for the screen (`is_screen`/`wait_screen`/`assert_screen`, or as a recovery target); transient overlays such as friends/mailbox and click-only simple tasks need no registration.
 

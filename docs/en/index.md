@@ -9,7 +9,15 @@ ok-nikke is an automation app for the Windows client of Goddess of Victory: NIKK
 - **Input method**: `SyntheticTouch` uses a synthetic touch pointer (WM_POINTER) to bypass the game's input filtering and requires the game window in the foreground. Screenshots prefer WGC background capture. While a task runs, the app pauses automatically when the game window loses focus and resumes when it comes back.
 - **Image recognition**: OpenCV template matching (COCO-managed assets) combined with onnxocr (PaddleOCR v5 + onnxruntime) to read text and locate buttons.
 - **Resolution adaptive**: supports 16:9 (minimum 1600×900); assets are based on 2560×1440 and scaled to the current resolution automatically.
-- **Completion state**: daily/weekly completion tracking to avoid repeating finished tasks.
+- **Completion state**: daily, weekly, or monthly completion tracking to avoid repeating finished tasks.
+
+## Privacy and network access
+
+This project collects no usage statistics or crash reports and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default.
+
+- The app checks GitHub or CNB for updates at startup or when you request a check.
+- It fetches the official event calendar and images as needed at startup or during event tasks.
+- It downloads the selected version and required dependencies after you confirm an upgrade or downgrade.
 
 ## Implemented tasks
 
@@ -31,4 +39,4 @@ Except for "Daily", every task can be run individually from the "Tasks" view, or
 ## Start Here
 
 - Just want to use it: follow [Quick start](getting-started.md) to download and run the portable package; see its "Common issues" first when something goes wrong.
-- Want to develop: start from [Development setup](development.md) (running from source and tests), then read [App configuration](configuration.md), [Task development](tasks.md), [Screen recognition & failure recovery](screen-and-recovery.md), [Task brief template](task_brief_template.md), [Packaging and release](release.md), and [Documentation site](documentation.md) as needed.
+- Want to develop: start from [Development setup](development.md) (running from source and tests), then read [App configuration](configuration.md), [Task development](tasks.md), [Screen recognition & failure recovery](screen-and-recovery.md), [Task brief template](task_brief_template.md), and [Packaging and release](release.md) as needed.

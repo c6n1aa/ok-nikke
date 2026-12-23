@@ -20,12 +20,12 @@
 
 | 属性 | 说明 |
 | --- | --- |
-| `name` / `description` | 任务名与说明，直接写简体中文（本项目不做任务字符串 i18n） |
+| `name` / `description` | 任务名与说明，直接写简体中文，仅按明确要求翻译 |
 | `default_config` | 配置项默认值 |
 | `config_type` | 配置项控件类型（下拉、布尔、数值、文本、多选等） |
 | `done_keys` | 完成状态键与周期，如 `{"harvest": "day"}`；纯编排/调试任务不定义 |
 
-自动化逻辑写在 `run()` 中。新增 `config_type` 需要同步 ok-script 框架 `ok/ui/qt/tasks/ConfigItemFactory.py` 的工厂分支。
+自动化逻辑写在 `run()` 中。优先复用上游 `ConfigItemFactory` 支持的控件类型，新增类型通过 `src/patches/` 或上游适配。
 
 ## 任务开发约定
 
@@ -72,6 +72,4 @@ Debug 模式提供截图、模板匹配结果可视化与标注工具。调试�
 
 ## 用 AI 生成任务
 
-仓库内置 Agent Skills：`$ok-script-tasks`（创建/修改/注册任务类）、`$ok-script-codegen`（根据需求或截图生成 `run()` 逻辑）、`$ok-script-i18n`（同步翻译）。
-
-推荐流程：按[任务简报模板](task_brief_template.md)写好简报（界面、流程树、失败处理），再交给 Codegen 技能生成代码，最后补测试。
+将需求、截图或[任务简报](task_brief_template.md)交给 `$nikke-task`，由它实现任务、注册并补充离线测试。需要同步翻译时再使用 `$ok-script-i18n`。
