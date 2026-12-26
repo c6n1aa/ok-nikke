@@ -5,8 +5,9 @@ import datetime
 import os
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
+import numpy as np
 from ok import og
 from ok.feature.Box import Box
 from ok.task.exceptions import TaskDisabledException, WaitFailedException
@@ -167,12 +168,61 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
             self.task._do_coop()
         self.assertTrue(self.task.is_done('coop', 'day'))  # 与实机「入口不存在」同口径：视为已完成。
 
-    def test_coop_skipped_when_calendar_not_started(self):
+    def test_later_today_remains_pending_then_runs_only_once(self):
+        # 以北京时间 09、13、15 点重跑，保留同一份完成记录。
+        day = datetime.datetime(2026, 12, 26, 10, tzinfo=game_time.GAME_TZ)
+        noon = int(day.timestamp()) + 3 * 3600
+        windows = [self._item(kind, noon, noon + 5 * 3600) for kind in ('CooperationEvent', 'SoloRaid')]
+        with patch.object(self.task, 'ensure_screen', return_value=True), \
+                patch.object(self.task, 'is_screen', return_value=True), \
+                patch.object(self.task, '_do_coop_flow') as coop, \
+                patch.object(self.task, '_do_solo_raid_flow') as solo, \
+                self.task._collect_issues() as issues:
+            for hours, completed in ((0, False), (4, True), (6, True)):
+                current = day + datetime.timedelta(hours=hours)
+                load, refresh = self._gate({'raid': windows}, fetched_at=int(current.timestamp()))
+                with self.subTest(hours=hours), load, refresh, \
+                        patch.object(time, 'time', return_value=current.timestamp()), \
+                        patch.object(self.task, '_now_game', return_value=current):
+                    self.task.run()
+                    self.assertEqual([completed, completed], self.task._enabled_completion())
+                    self.assertEqual(completed, self.task.is_completed())
+                    self.assertEqual(coop.call_count, int(completed))
+                    self.assertEqual(solo.call_count, int(completed))
+        self.assertEqual(issues, {})
+
+    def test_lobby_unavailable_before_opening_does_not_report_failure(self):
+        now = int(datetime.datetime(2026, 12, 26, 9, tzinfo=game_time.GAME_TZ).timestamp())
+        load, refresh = self._gate({'raid': [self._item('SoloRaid', now + 3600, now + 7200)]}, fetched_at=now)
+        with load, refresh, patch.object(time, 'time', return_value=now), \
+                patch.object(self.task, 'ensure_screen', return_value=False), self.task._collect_issues() as issues:
+            self.task.run()
+        self.assertFalse(issues)
+        self.assertFalse(self.task.is_done('solo_raid'))
+
+    def test_missing_entry_during_open_window_never_marks_done(self):
         now = int(time.time())
-        load, refresh = self._gate({'raid': [self._item('CooperationEvent', now + 3600, now + 7200)]})
-        with load, refresh, patch.object(self.task, '_do_coop_flow', side_effect=AssertionError('未开放不应进游戏')):
-            self.task._do_coop()
-        self.assertTrue(self.task.is_done('coop', 'day'))
+        events = [self._item(kind, now - 60, now + 7200) for kind in ('CooperationEvent', 'SoloRaid')]
+        snapshot = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status={'raid': events})
+        for during_navigation in (snapshot, None):
+            def enter(_name, entry, snapshot_at_entry=during_navigation, **kwargs):
+                # 即使就位期间日历失效，开始时的开放判定仍然有效。
+                with patch.object(event_calendar, 'load_snapshot', return_value=snapshot_at_entry):
+                    return bool(entry())
+
+            load, refresh = self._gate({'raid': events}, fetched_at=now)
+            with self.subTest(expired=during_navigation is None), load, refresh, \
+                    patch.object(self.task, 'ensure_screen', side_effect=enter), \
+                    patch.object(self.task, '_get_panel_box'), \
+                    patch.object(self.task, '_find_panel_entry', return_value=None), \
+                    patch.object(self.task, '_handle_solo_raid_result_page', return_value=False), \
+                    patch.object(self.task, '_recover_to_lobby', return_value=False), \
+                    patch.object(self.task, 'save_failure_screenshot'), patch.object(self.task, 'sleep'), \
+                    self.task._collect_issues() as issues:
+                self.task._do_coop()
+                self.task._do_solo_raid()
+                self.assertEqual(issues, {"协同作战": "执行失败", "个人突袭": "执行失败"})
+                self.assertEqual(self.task._enabled_completion(), [False, False])
 
     def test_coop_runs_when_calendar_open(self):
         now = int(time.time())
@@ -306,7 +356,7 @@ class TestRaidTaskRun(_DebugOffTestCase):
         self.assertFalse(self.task.is_done("solo_raid", "day"))
     def test_run_executes_in_order(self):
         order = []
-        with patch.object(self.task, "ensure_screen", return_value=True), patch.object(self.task, "try_step", side_effect=lambda fn, **kw: (fn(), True)[1]), patch.object(self.task, "_do_coop_flow", side_effect=lambda: order.append("coop")), patch.object(self.task, "_do_solo_raid_flow", side_effect=lambda: order.append("solo")):
+        with patch.object(self.task, "ensure_screen", return_value=True), patch.object(self.task, "try_step", side_effect=lambda fn, **kw: (fn(), True)[1]), patch.object(self.task, "_do_coop_flow", side_effect=lambda **kw: order.append("coop")), patch.object(self.task, "_do_solo_raid_flow", side_effect=lambda **kw: order.append("solo")):
             self.task.run()
         self.assertEqual(["coop", "solo"], order)
 
@@ -418,6 +468,35 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
         esc_clicked = any(c.args[0]==esc_box for c in click_mock.call_args_list)
         self.assertTrue(esc_clicked)
         lobby_mock.assert_called_once()
+    def test_missing_coop_settlement_stops_after_one_submit(self):
+        with self.task._collect_issues() as issues, patch.object(self.task, "sleep"), \
+                patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_is_coop_finished", return_value=False), \
+                patch.object(self.task, "get_box_by_name", return_value=_fake_box("count")), \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "wait_feature"), \
+                patch.object(self.task, "wait_click_feature"), patch.object(self.task, "_wait_coop_select_page"), \
+                patch.object(self.task, "wait_battle_finish", side_effect=[(None, None)]), \
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True) as recover:
+            self.task._do_coop()
+        recover.assert_called_once()
+        self.assertEqual(1, sum(call.args[0] == "box_coop_ready" for call in click.call_args_list))
+        self.assertFalse(self.task.is_done("coop"))
+        self.assertEqual({"协同作战": "待核实"}, issues)
+
+    def test_coop_stops_if_count_never_reaches_zero(self):
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_is_coop_finished", side_effect=[False] * 4), \
+                patch.object(self.task, "get_box_by_name", return_value=_fake_box("count")), \
+                patch.object(self.task, "click_box"), patch.object(self.task, "wait_feature"), \
+                patch.object(self.task, "wait_click_feature"), patch.object(self.task, "_wait_coop_select_page"), \
+                patch.object(self.task, "wait_battle_finish", side_effect=[("success", _fake_box("end"))] * 3) as battle, \
+                patch.object(self.task, "assert_screen"), patch.object(self.task, "_try_return_to_lobby"):
+            self.task._do_coop()
+        self.assertEqual(3, battle.call_count)
+        self.assertFalse(self.task.is_done("coop"))
+        self.assertEqual({"协同作战": "待核实"}, issues)
+
     def test_coop_battle_timeout_raises(self):
         panel = _fake_box("box_lobby_left_side_panel", 0, 0, 100, 100)
         coop_box = _fake_box("coop", 5, 5, 10, 10)
@@ -475,7 +554,7 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         click_mock.assert_not_called()
         self.assertTrue(self.task.is_done("solo_raid", "day"))
     def test_solo_no_available_option_marks_done_without_battle(self):
-        with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "_get_panel_box", return_value=self._PANEL), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "find_one", side_effect=lambda name, **kw: {"solo_raid": _fake_box(name), "common_home": _fake_box(name)}.get(name)), patch.object(self.task, "click_box") as click_mock, patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "_is_solo_raid_option_enabled", return_value=False):
+        with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "_get_panel_box", return_value=self._PANEL), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "find_one", side_effect=lambda name, **kw: {"solo_raid": _fake_box(name), "common_home": _fake_box(name)}.get(name)), patch.object(self.task, "click_box") as click_mock, patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "_wait_solo_raid_option", return_value="empty"):
             self.task._do_solo_raid()
         clicked = [c.args[0] for c in click_mock.call_args_list]
         self.assertNotIn("box_solo_raid_quick_battle_feature", clicked)
@@ -504,14 +583,14 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         esc_box = _fake_box("box_battle_finish_text", 100, 100, 20, 10)
         find_map = {"solo_raid": raid_box, "custom_quick_battle_max": max_btn, "common_home": home_box}
         clicks = []
-        with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "_get_panel_box", return_value=self._PANEL), patch.object(self.task, "_recover_to_lobby", return_value=True), patch.object(self.task, "wait_screen", side_effect=_ws_ensure_then_confirm()), patch.object(self.task, "wait_feature", return_value=_fake_box("page")), patch.object(self.task, "sleep"), patch.object(self.task, "next_frame"), patch.object(self.task, "click_box", side_effect=lambda box, **kw: clicks.append(box)), patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "find_one", side_effect=lambda name, **kw: find_map.get(name)), patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=lambda box_name: box_name == "box_solo_raid_quick_battle_feature"), patch.object(self.task, "wait_battle_finish", return_value=("success", esc_box)):
+        with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "_get_panel_box", return_value=self._PANEL), patch.object(self.task, "_recover_to_lobby", return_value=True), patch.object(self.task, "wait_screen", side_effect=_ws_ensure_then_confirm()), patch.object(self.task, "wait_feature", return_value=_fake_box("page")), patch.object(self.task, "sleep"), patch.object(self.task, "next_frame"), patch.object(self.task, "click_box", side_effect=lambda box, **kw: clicks.append(box)), patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "find_one", side_effect=lambda name, **kw: find_map.get(name)), patch.object(self.task, "_wait_solo_raid_option", return_value="quick"), patch.object(self.task, "wait_battle_finish", return_value=("success", esc_box)):
             self.task._do_solo_raid()
         names = [b if isinstance(b, str) else b.name for b in clicks]
         self.assertEqual(["solo_raid", "box_solo_raid_quick_battle_feature", "custom_quick_battle_max", "box_custom_quick_battle_start", "box_battle_finish_text", "common_home"], names)
         self.assertNotIn("box_solo_raid_battle_feature", names)
         self.assertTrue(self.task.is_done("solo_raid", "day"))
     def test_solo_quick_battle_result_missing_raises(self):
-        with patch.object(self.task, "is_screen", return_value=True), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "wait_feature", return_value=_fake_box("page")), patch.object(self.task, "find_one", return_value=None), patch.object(self.task, "click_box"), patch.object(self.task, "sleep"), patch.object(self.task, "next_frame"), patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=lambda box_name: box_name == "box_solo_raid_quick_battle_feature"), patch.object(self.task, "wait_battle_finish", return_value=(None, None)):
+        with patch.object(self.task, "is_screen", return_value=True), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "wait_feature", return_value=_fake_box("page")), patch.object(self.task, "find_one", return_value=None), patch.object(self.task, "click_box"), patch.object(self.task, "sleep"), patch.object(self.task, "next_frame"), patch.object(self.task, "_wait_solo_raid_option", return_value="quick"), patch.object(self.task, "wait_battle_finish", return_value=(None, None)):
             with self.assertRaises(WaitFailedException):
                 self.task._do_solo_raid_flow()
         self.assertFalse(self.task.is_done("solo_raid", "day"))
@@ -520,21 +599,122 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         finish_confirm = _fake_box("solo_raid_battle_finish_confirm", 50, 50, 10, 10)
         home_box = _fake_box("common_home", 0, 0, 5, 5)
         esc_box = _fake_box("box_battle_finish_text", 100, 100, 20, 10)
-        enabled_seq = [False, True, False, False]  # 第1轮：快速不可用、出战可用；第2轮：均不可用。
         wait_clicks = []
-        with patch.object(self.task, "is_screen", side_effect=lambda n: n == "solo_raid_page"), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "click_box"), patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "find_one", side_effect=lambda name, **kw: home_box if name == "common_home" else None), patch.object(self.task, "wait_click_feature", side_effect=lambda name, **kw: wait_clicks.append(name) or (confirm_box if name == "solo_raid_battle_confirm" else finish_confirm)), patch.object(self.task, "wait_feature", return_value=_fake_box("solo_raid_battle_finish")), patch.object(self.task, "wait_battle_finish", return_value=("success", esc_box)) as battle_mock, patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=lambda box_name: enabled_seq.pop(0)):
+        with patch.object(self.task, "is_screen", side_effect=lambda n: n == "solo_raid_page"), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "click_box"), patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "find_one", side_effect=lambda name, **kw: home_box if name == "common_home" else None), patch.object(self.task, "wait_click_feature", side_effect=lambda name, **kw: wait_clicks.append(name) or (confirm_box if name == "solo_raid_battle_confirm" else finish_confirm)), patch.object(self.task, "wait_feature", return_value=_fake_box("solo_raid_battle_finish")), patch.object(self.task, "wait_battle_finish", return_value=("success", esc_box)) as battle_mock, patch.object(self.task, "_wait_solo_raid_option", side_effect=["battle", "empty"]):
             self.task._do_solo_raid()
         battle_mock.assert_called_once()
         self.assertEqual(["solo_raid_battle_confirm", "solo_raid_battle_finish_confirm"], wait_clicks)
         self.assertTrue(self.task.is_done("solo_raid", "day"))
     def test_solo_battle_timeout_raises_and_not_marked(self):
-        with patch.object(self.task, "is_screen", return_value=True), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "find_one", return_value=None), patch.object(self.task, "click_box"), patch.object(self.task, "wait_click_feature", return_value=_fake_box("confirm")), patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=lambda box_name: box_name == "box_solo_raid_battle_feature"), patch.object(self.task, "wait_battle_finish", return_value=(None, None)):
+        with patch.object(self.task, "is_screen", return_value=True), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "find_one", return_value=None), patch.object(self.task, "click_box"), patch.object(self.task, "wait_click_feature", return_value=_fake_box("confirm")), patch.object(self.task, "_wait_solo_raid_option", return_value="battle"), patch.object(self.task, "wait_battle_finish", return_value=(None, None)):
             with self.assertRaises(WaitFailedException):
                 self.task._do_solo_raid_flow()
         self.assertFalse(self.task.is_done("solo_raid", "day"))
-    def test_solo_option_disabled_when_region_missing(self):
+    def test_solo_invalid_pixels_cannot_enable_or_exhaust_a_button(self):
+        frame = np.zeros((24, 40, 3), dtype=np.uint8)
+        for image, box in ((None, _fake_box("button")), (frame, None), (frame, _fake_box("button", -1, 1)),
+                           (frame, _fake_box("button", 30, 1)), (frame, _fake_box("button", 1, 22))):
+            with self.subTest(box=box), patch.object(type(self.task), 'frame', new_callable=PropertyMock, return_value=image), \
+                    patch.object(self.task, "get_box_by_name", return_value=box), \
+                    patch.object(self.task, "is_feature_enabled", side_effect=AssertionError("无效区域不应判色")):
+                self.assertIsNone(self.task._is_solo_raid_option_enabled("button"))
+
+    def test_solo_selection_waits_for_stable_valid_page_and_prefers_quick(self):
+        quick = _fake_box("quick", 0, 0, 20, 20)
+        battle = _fake_box("battle", 20, 0, 20, 20)
+        clock = [0.0]
+        frame = np.zeros((20, 40, 3), dtype=np.uint8)
+
+        def poll(check, **kwargs):
+            for _ in range(21):
+                if result := check():
+                    return result
+                kwargs['post_action']()
+            return None
+
+        def tick(interval):
+            clock[0] += interval
+
+        def box(name):
+            return quick if 'quick' in name else battle
+
+        def enabled(region):
+            return clock[0] >= light_at and (region is battle or allow_quick)
+
+        for light_at, allow_quick, expected, delay in (
+                (0, True, "quick", 0.5), (0, False, "battle", 0.5),
+                (1.75, True, "quick", 2.25), (10, False, "empty", 2.5)):
+            clock[0] = 0.0
+            with self.subTest(expected=expected, light_at=light_at, allow_quick=allow_quick), \
+                    patch.object(type(self.task), 'frame', new_callable=PropertyMock, return_value=frame), \
+                    patch.object(time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(self.task, "is_screen", return_value=True), \
+                    patch.object(self.task, "wait_until", side_effect=poll), \
+                    patch.object(self.task, "sleep", side_effect=tick), \
+                    patch.object(self.task, "get_box_by_name", side_effect=box), \
+                    patch.object(self.task, "is_feature_enabled", side_effect=enabled):
+                self.assertEqual(expected, self.task._wait_solo_raid_option())
+            self.assertEqual(delay, clock[0])
+
+    def test_late_challenge_mode_cancels_ready_battle(self):
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_wait_solo_raid_option", return_value="battle"), \
+                patch.object(self.task, "find_one", side_effect=[None, _fake_box("solo_raid_challenge_mode")]), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "_try_return_to_lobby") as home:
+            self.task._do_solo_raid()
+        click.assert_not_called()
+        home.assert_called_once()
+        self.assertTrue(self.task.is_done("solo_raid"))
+
+    def test_missing_quick_result_after_submit_does_not_retry(self):
+        with self.task._collect_issues() as issues, patch.object(self.task, "sleep"), \
+                patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_wait_solo_raid_option", return_value="quick") as option, \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "wait_feature"), patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "wait_battle_finish", side_effect=[(None, None)]), \
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True) as recover:
+            self.task._do_solo_raid()
+        recover.assert_called_once()
+        option.assert_called_once()
+        self.assertEqual(["box_solo_raid_quick_battle_feature", "box_custom_quick_battle_start"],
+                         [item.args[0] for item in click.call_args_list])
+        self.assertFalse(self.task.is_done("solo_raid"))
+        self.assertEqual({"个人突袭": "待核实"}, issues)
+
+    def test_stop_during_solo_poll_propagates_without_actions(self):
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "is_screen", side_effect=TaskDisabledException()), \
+                patch.object(self.task, "wait_until", side_effect=lambda check, **kw: check()), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "_try_return_to_lobby") as home:
+            with self.assertRaises(TaskDisabledException):
+                self.task._do_solo_raid()
+        click.assert_not_called()
+        home.assert_not_called()
+        self.assertFalse(self.task.is_done("solo_raid"))
+
+    def test_solo_unknown_or_stalled_does_not_submit_again_or_write_completion(self):
+        for options, expected in (([None], 0), (["battle"] * 6, 5)):
+            with self.subTest(options=options), self.task._collect_issues() as issues, \
+                    patch.object(self.task, "ensure_screen", return_value=True), \
+                    patch.object(self.task, "_handle_solo_raid_challenge_mode", return_value=False), \
+                    patch.object(self.task, "_wait_solo_raid_option", side_effect=options), \
+                    patch.object(self.task, "_do_solo_raid_battle") as fight, \
+                    patch.object(self.task, "_do_solo_raid_quick_battle") as quick, \
+                    patch.object(self.task, "_try_return_to_lobby"):
+                self.task._do_solo_raid()
+                self.assertFalse(self.task.is_done("solo_raid"))
+                self.assertEqual(issues, {"个人突袭": "待核实"})
+                self.assertEqual(fight.call_count, expected)
+                quick.assert_not_called()
+
+    def test_solo_option_unknown_when_region_missing(self):
         with patch.object(self.task, "get_box_by_name", side_effect=ValueError("missing")):
-            self.assertFalse(self.task._is_solo_raid_option_enabled("box_solo_raid_battle_feature"))
+            self.assertIsNone(self.task._is_solo_raid_option_enabled("box_solo_raid_battle_feature"))
     def test_solo_failure_not_marked(self):
         with patch.object(self.task, "try_step", return_value=False):
             self.task._do_solo_raid()

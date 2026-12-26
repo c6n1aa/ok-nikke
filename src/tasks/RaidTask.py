@@ -5,6 +5,7 @@ import time  # 与活动日历里的开放窗口比较当前时刻。
 from ok.task.exceptions import TaskDisabledException, WaitFailedException
 
 from src import event_calendar  # 只读本地活动日历缓存，用于限时挑战的开放期前置判断。
+from src.event_calendar import WindowState
 from src.tasks.NikkeBaseTask import NikkeBaseTask  # 导入项目基类，所有任务统一继承它。
 
 # 个人突袭结果页点击空白的相对坐标（屏幕右下中部空白区，同 OutpostTask 咨询对话的推进点击）。
@@ -27,6 +28,8 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
 
     def __init__(self, *args, **kwargs):  # 初始化任务元数据与配置。
         super().__init__(*args, **kwargs)  # 必须先调用父类初始化。
+        self._raid_rounds = 0
+        self._raid_pending = False
         self.name = "Raid"  # 任务显示名称。
         self.description = "执行限时挑战（协同作战/个人突袭）任务"  # 任务说明。
         self.default_config.update({  # 子任务专属设置，独立持久化到 configs/。
@@ -40,24 +43,42 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
 
     # ---- 活动日历开放期前置判断 ----
 
-    def _closed_by_calendar(self, event_type, label):  # 按本地活动日历缓存判断限时挑战是否已过开放期（只读缓存，不联网）。
-        """缓存新鲜且活动日历显示不在开放期（含无该条目）时返回 True；缓存不可用时返回 False，交回实机判定。"""
-        snapshot = event_calendar.load_snapshot()  # 只读 cache/event_banner/calendar.json。
-        if snapshot is None or not snapshot.is_fresh():  # 无缓存，或已过新鲜期（30 分钟 / 官方时区 05:00 刷新）。
-            self.log_info(f"{label}：本地活动日历缓存不可用，按实机状态判断。")
-            return False
-        window = snapshot.status_window(event_type)
-        if window is None:  # 新鲜缓存里没有该条目：官方已下架。
-            self.log_info(f"{label}：活动日历无该条目，视为已结束，跳过。")
-            return True
-        start, end = window
+    @staticmethod
+    def _raid_window(event_type):
+        snapshot = event_calendar.load_snapshot()
         now = time.time()
-        if start <= now <= end:
-            self.log_info(f"{label}：活动日历显示开放至 {_format_local_time(end)}（本地时间），按实机状态执行。")
-            return False
-        state = "尚未开放" if now < start else "已结束"
-        self.log_info(f"{label}：活动日历显示{state}（{_format_local_time(start)} ~ {_format_local_time(end)}，本地时间），跳过。")
-        return True
+        if snapshot is None or not snapshot.is_fresh(now=now):
+            return WindowState.UNKNOWN
+        return snapshot.window_state(event_type, now=now)
+
+    def _run_raid(self, label, key, event_type, flow):
+        if not self.config.get(label) or self.is_done(key):
+            return
+        state = self._raid_window(event_type)
+        if state == WindowState.LATER_TODAY:
+            self.log_info(f"{label}将在本游戏日稍后开放，本次跳过。")
+            return
+        if state == WindowState.CLOSED:
+            self.log_info(f"{label}本游戏日已无开放时段，跳过。")
+        else:
+            if state == WindowState.OPEN:
+                self.log_info(f"{label}当前处于开放期（本地时间 {_format_local_time(time.time())}）。")
+            self._raid_rounds = 0
+            self._raid_pending = False
+
+            def attempt():
+                # 已提交但未确认结算时，恢复只能回大厅，不能再次出战。
+                if not self._raid_pending:
+                    flow(require_entry=state == WindowState.OPEN)
+
+            success = self.try_step(attempt, name=label, raise_on_fail=False)
+            if self._raid_pending:
+                self._report_result(label, "待核实")
+                return
+            if not success:
+                return
+            self.log_info(f"{label}任务完成。")
+        self.mark_done(key, "day")
 
     # ---- 协同作战 helpers ----
 
@@ -147,24 +168,24 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
             self.log_warning(f"等待协同作战选择界面超时（{time_out} 秒），当前界面: {current}")  # 记录超时原因。
             raise WaitFailedException(f"not on screen: coop_nikke_select_page (current: {current})")  # 抛异常由 try_step 恢复。
 
-    def _do_coop_flow(self):  # 协同作战主流程：从大厅出发，循环匹配普通难度直到次数用尽（re-entrant，由 try_step 包裹）。
-        def find_coop_entry():  # B 在 box_lobby_left_side_panel 识别 coop 入口（ensure_screen 进入大厅之后才解析）。
-            panel = self._get_panel_box()  # 获取左侧面板区域。
-            coop_box = self._find_panel_entry("coop", panel)  # 使用灰度识别。
-            if coop_box is None:  # 未找到协同作战入口。
-                self.log_info("未找到协同作战入口，视为已完成。")  # 记录跳过原因。
-            return coop_box  # 返回入口框或 None。
+    def _do_coop_flow(self, *, require_entry=False):  # 协同作战主流程：从大厅出发，循环匹配普通难度直到次数用尽（re-entrant，由 try_step 包裹）。
+        def find_coop_entry():
+            return self._find_panel_entry("coop", self._get_panel_box())
 
-        # A 幂等就位协同作战页：已在页面直接返回；否则分流恢复/冷启动后从大厅点入口。
-        if not self.ensure_screen("coop_page", entry=find_coop_entry, wait_confirm=10, after_sleep=1):  # 入口缺失视为已完成，直接返回（由调用方标记完成）。
+        if not self.ensure_screen("coop_page", entry=find_coop_entry, wait_confirm=10, after_sleep=1):
+            if require_entry:
+                raise WaitFailedException("协同作战开放期内未找到入口")
             return
         # 已确保在协同作战页面，开始循环处理次数。
-        while True:  # 循环直到次数用尽。
+        while True:
             # D 在 box_coop_count 区域进行 OCR 识别 最后的文字是否为 0/3。
             if self._is_coop_finished():  # D -- true 分支：次数已用尽。
                 self.log_info("协同作战次数已用尽（0/3），结束。")  # 记录次数用尽。
                 break  # 结束循环。
-            # D -- false 分支：次数未用尽，继续匹配。
+            if self._raid_rounds >= 3:  # 次数显示为 x/3，三场后仍读不出结束信号时不能无限匹配。
+                self._raid_pending = True
+                self.log_warning("协同作战已结算三场，剩余次数未确认。")
+                break
             try:  # 次数区域可能缺失。
                 count_box = self.get_box_by_name("box_coop_count")  # 获取次数区域用于点击。
             except ValueError:  # 特征缺失。
@@ -175,6 +196,7 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
             self.click_box("box_coop_confirm", after_sleep=1)  # H 点击 box_coop_confirm 确认匹配。
             self.wait_click_feature("coop_accpet", time_out=60, raise_if_not_found=True, after_sleep=1)  # I 等待接受匹配弹窗出现（队友接受时间不定，最长 60 秒）并点击接受。
             self._wait_coop_select_page()  # I2 等待进入 NIKKE 选择界面：队友未确认会退回排队，接受按钮再现时补点；超时抛异常由 try_step 恢复。
+            self._raid_pending = True
             self.click_box("box_coop_ready", after_sleep=10)  # K 点击 box_coop_ready 准备就绪。
             result, confirm_box = self.wait_battle_finish(time_out=240)  # L 等待战斗结束 wait_battle_finish（节流轮询，只检测不点击）。
             if result is None:  # 超时未检测到结算界面。
@@ -183,45 +205,53 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
                 self.click_box(confirm_box, after_sleep=1)  # M 点击胜利结算的 box_battle_finish_text 区域（或失败返回框）返回协同作战页。
             else:  # 兜底：未返回确认框。
                 self.click_box("box_battle_finish_text", after_sleep=1)  # 兜底点击胜利结算确认区域。
-            self.assert_screen("coop_page")  # 循环回到 C：确认已回到协同作战页面。
+            self.assert_screen("coop_page")
+            self._raid_pending = False
+            self._raid_rounds += 1
         # 循环结束，尝试返回大厅。
         self._try_return_to_lobby()  # 容错回大厅：点 common_home 并等待大厅确认，失败不影响标记完成。
 
-    def _do_coop(self):  # 协同作战子流程：开关与完成状态检查后以恢复协议执行主流程。
-        if not self.config.get("协同作战"):  # 用户未启用协同作战。
-            self.log_info("协同作战未开启，跳过。")  # 记录跳过原因。
-            return  # 结束本子流程。
-        if self.is_done("coop", "day"):  # 本周期内已完成则直接跳过。
-            self.log_info("今日协同作战已完成，跳过。")  # 记录跳过原因。
-            return  # 结束本子流程。
-        if self._closed_by_calendar(_COOP_EVENT_TYPE, "协同作战"):  # 活动日历显示不在开放期。
-            self.mark_done("coop", "day")  # 与实机「入口不存在」同口径：视为今日已完成。
-            return
-        success = self.try_step(  # 协同作战整体流程以大厅为起点，用恢复协议包裹。
-            lambda: self._do_coop_flow(),  # 执行协同作战主流程。
-            name="协同作战",  # 步骤名用于日志与失败截图。
-            raise_on_fail=False,  # 多次失败后跳过而非抛异常。
-        )  # 结束 try_step 调用。
-        if not success:  # 流程多次失败。
-            self.log_warning("协同作战流程多次失败，跳过。")  # 记录跳过原因。
-            return  # 不标记完成，下次可重试。
-        self.mark_done("coop", "day")  # 记录本周期已完成。
-        self.log_info("协同作战任务完成。")  # 记录子流程完成。
+    def _do_coop(self):
+        self._run_raid("协同作战", "coop", _COOP_EVENT_TYPE, self._do_coop_flow)
 
-    # ---- 个人突袭 ----
+    def _is_solo_raid_option_enabled(self, box_name):
+        try:
+            box = self.get_box_by_name(box_name)
+        except ValueError:
+            return None
+        frame = self.frame
+        if frame is None or box is None:
+            return None
+        height, width = frame.shape[:2]
+        if not (0 <= box.x < box.x + box.width <= width and 0 <= box.y < box.y + box.height <= height):
+            return None
+        return self.is_feature_enabled(box)
 
-    def _is_solo_raid_option_enabled(self, box_name):  # 判断个人突袭出战方式按钮是否可用（高亮彩色），区域缺失一律视为禁用。
-        try:  # 区域特征可能缺失。
-            box = self.get_box_by_name(box_name)  # 获取按钮标注区域（已按当前分辨率缩放）。
-        except ValueError:  # 特征缺失。
-            return False  # 无法判定时视为禁用，避免误点不可用按钮。
-        if box is None:  # 区域无效。
-            return False  # 同样视为禁用。
-        return self.is_feature_enabled(box, after_sleep=2)  # 用色彩丰富度区分可用（彩色）与禁用（灰白）状态。
+    def _wait_solo_raid_option(self):
+        start = time.monotonic()
+
+        def probe():
+            if not self.is_screen("solo_raid_page"):
+                return None
+            quick = self._is_solo_raid_option_enabled("box_solo_raid_quick_battle_feature")
+            if quick is None:
+                return None
+            if quick:
+                return "quick"
+            battle = self._is_solo_raid_option_enabled("box_solo_raid_battle_feature")
+            if battle:
+                return "battle"
+            # 刚进页面两项可能尚未亮起。保留原先第二次判色前的加载窗口。
+            if battle is not None and time.monotonic() - start >= 2:
+                return "empty"
+            return None
+
+        return self._wait_outcome(probe, time_out=5, interval=0.25, stable=0.5)
 
     def _do_solo_raid_battle(self):  # 个人突袭普通出战分支：F→N 从点击出战到结算返回首页（由主流程 try_step 包裹）。
         self.click_box("box_solo_raid_battle_feature", after_sleep=1)  # F 点击出战按钮，弹出出战确认弹窗。
         self.transition("solo_raid_battle_team_select_page", click_feature="solo_raid_battle_confirm", time_out=10, wait_confirm=10, after_sleep=1)  # G 等待识别出战确认弹窗并点击，断言已进入队伍选择界面。
+        self._raid_pending = True
         self.click_box("box_solo_raid_battle_start", after_sleep=1)  # I 点击开始战斗。
         result, confirm_box = self.wait_battle_finish(time_out=240)  # J 节流轮询等待自动战斗结束（只检测不点击）。
         if result is None:  # 超时未检测到结算界面。
@@ -239,6 +269,7 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
         max_btn = self.find_one("custom_quick_battle_max")  # L 识别次数拉满按钮是否存在。
         if max_btn is not None:  # L -- true 分支。
             self.click_box(max_btn, after_sleep=1)  # O 点击拉满剩余次数。
+        self._raid_pending = True
         self.click_box("box_custom_quick_battle_start", after_sleep=1)  # Q 点击开始快速战斗（L -- false 时直接走到这里）。
         result, confirm_box = self.wait_battle_finish(time_out=10)  # P 节流轮询等待快速战斗结算画面（基类方法：含结算动画稳定化与中断哨兵，超时返回 (None, None)）。
         if confirm_box is None:  # 未识别到结算画面。
@@ -267,19 +298,16 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
         self._try_return_to_lobby()  # 关闭后若仍停在其他页面则点 common_home 回大厅（容错）。
         return True  # 告知主流程当日已完成。
 
-    def _do_solo_raid_flow(self):  # 个人突袭主流程：从大厅出发，优先快速战斗扫荡，否则逐次普通出战直到全部不可用（re-entrant，由 try_step 包裹）。
-        def find_solo_entry():  # B 在 box_lobby_left_side_panel 识别个人突袭入口（ensure_screen 进入大厅之后才解析）。
-            panel = self._get_panel_box()  # 获取左侧面板区域。
-            raid_box = self._find_panel_entry("solo_raid", panel)  # 使用灰度识别。
-            if raid_box is None:  # 未找到个人突袭入口。
-                self.log_info("未找到个人突袭入口，视为已完成。")  # 记录跳过原因。
-            return raid_box  # 返回入口框或 None。
+    def _do_solo_raid_flow(self, *, require_entry=False):  # 个人突袭主流程：从大厅出发，优先快速战斗扫荡，否则逐次普通出战直到全部不可用（re-entrant，由 try_step 包裹）。
+        def find_solo_entry():
+            return self._find_panel_entry("solo_raid", self._get_panel_box())
 
-        # A 幂等就位个人突袭页：已在页面直接返回；否则分流恢复/冷启动后从大厅点入口。
-        # retry_click=0 禁用原地补点：补点会把已弹出的结果页点掉，重试交给 try_step 整体恢复。
+        # 禁止补点，避免误关结果页。
         try:
             if not self.ensure_screen("solo_raid_page", entry=find_solo_entry, wait_confirm=10, after_sleep=1,
-                                      retry_click=0):  # 入口缺失视为已完成，直接返回（由调用方标记完成）。
+                                      retry_click=0):
+                if require_entry:
+                    raise WaitFailedException("个人突袭开放期内未找到入口")
                 return
         except WaitFailedException:  # 点击入口后未确认到个人突袭页。
             if self._handle_solo_raid_result_page():  # 识别到结果页：点空白关闭，视为当日已完成。
@@ -288,43 +316,30 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
         # A2 入口落点分流（排在最前）：挑战模式页仍带 solo_raid_page 特征，就位成功后先判挑战模式。
         if self._handle_solo_raid_challenge_mode():  # 识别到挑战模式：点 common_home 回大厅，视为当日已完成。
             return
-        rounds = 0  # 出战轮次保护计数，防止按钮状态误判导致死循环。
-        while True:  # 循环直到没有可用的出战方式。
-            rounds += 1  # 轮次加一。
-            if rounds > 5:  # 超过安全上限仍未自然结束。
-                self.log_warning("个人突袭出战轮次超过上限，停止。")  # 记录异常并停止，避免死循环。
-                break  # 结束循环。
-            if self._is_solo_raid_option_enabled("box_solo_raid_quick_battle_feature"):  # D 快速战斗按钮可用（高亮彩色）。
-                self._do_solo_raid_quick_battle()  # K→S→L/O→Q→P 快速战斗一次扫荡全部剩余次数。
-                break  # P --> END 快速战斗已覆盖全部次数，直接结束。
-            if self._is_solo_raid_option_enabled("box_solo_raid_battle_feature"):  # E 普通出战按钮可用（高亮彩色）。
-                self._do_solo_raid_battle()  # F→G→H→I→J→M→R→N 完整出战一轮。
-                continue  # N --> C 回到首页重新判断剩余次数。
-            self.log_info("个人突袭无可用出战方式，结束。")  # D/E 均 false：当日次数已用尽或功能未解锁。
-            break  # E -- false --> END。
-        # 循环结束，尝试返回大厅。
+        while True:
+            option = self._wait_solo_raid_option()
+            # 挑战模式与普通首页共用页面特征，判色稳定前可能刚刚切换。
+            if option in ("quick", "battle") and self._handle_solo_raid_challenge_mode():
+                return
+            if option == "empty":
+                self.log_info("个人突袭无可用出战方式，结束。")
+                break
+            if option is None or self._raid_rounds >= 5:
+                self._raid_pending = True
+                self.log_warning("个人突袭出战状态未确认或已达轮次上限，停止本轮。")
+                break
+            if option == "quick":
+                self._do_solo_raid_quick_battle()
+                self._raid_pending = False
+                break
+            self._do_solo_raid_battle()
+            self._raid_pending = False
+            self._raid_rounds += 1
+
         self._try_return_to_lobby()  # 容错回大厅：点 common_home 并等待大厅确认，失败不影响标记完成。
 
-    def _do_solo_raid(self):  # 个人突袭子流程：开关与完成状态检查后以恢复协议执行主流程。
-        if not self.config.get("个人突袭"):  # 用户未启用个人突袭。
-            self.log_info("个人突袭未开启，跳过。")  # 记录跳过原因。
-            return  # 结束本子流程。
-        if self.is_done("solo_raid", "day"):  # 本周期内已完成则直接跳过。
-            self.log_info("今日个人突袭已完成，跳过。")  # 记录跳过原因。
-            return  # 结束本子流程。
-        if self._closed_by_calendar(_SOLO_RAID_EVENT_TYPE, "个人突袭"):  # 活动日历显示不在开放期。
-            self.mark_done("solo_raid", "day")  # 与实机「入口不存在」同口径：视为今日已完成。
-            return
-        success = self.try_step(  # 个人突袭整体流程用恢复协议包裹。
-            lambda: self._do_solo_raid_flow(),  # 执行个人突袭主流程。
-            name="个人突袭",  # 步骤名用于日志与失败截图。
-            raise_on_fail=False,  # 多次失败后跳过而非抛异常。
-        )  # 结束 try_step 调用。
-        if not success:  # 流程多次失败。
-            self.log_warning("个人突袭流程多次失败，跳过。")  # 记录跳过原因。
-            return  # 不标记完成，下次可重试。
-        self.mark_done("solo_raid", "day")  # 记录本周期已完成。
-        self.log_info("个人突袭任务完成。")  # 记录子流程完成。
+    def _do_solo_raid(self):
+        self._run_raid("个人突袭", "solo_raid", _SOLO_RAID_EVENT_TYPE, self._do_solo_raid_flow)
 
     def _enabled_completion(self) -> list[bool]:
         options = (("协同作战", "coop"), ("个人突袭", "solo_raid"))
@@ -345,10 +360,11 @@ class RaidTask(NikkeBaseTask):  # 定义讨伐任务类，包含协同作战与�
         if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
             modes = (("协同作战", "coop", _COOP_EVENT_TYPE), ("个人突袭", "solo_raid", _SOLO_RAID_EVENT_TYPE))
             if any(self.config.get(label) and not self.is_done(key, self.done_keys[key])
-                   and not self._closed_by_calendar(event_type, label) for label, key, event_type in modes):
+                   and self._raid_window(event_type) in (WindowState.OPEN, WindowState.UNKNOWN)
+                   for label, key, event_type in modes):
                 self._report_result("Raid", "执行失败")
-            self.log_error("未能进入游戏大厅，中止讨伐任务。")  # 记录失败原因。
+                self.log_error("未能进入游戏大厅，中止讨伐任务。")  # 记录失败原因。
             return  # 结束本次执行。
         self._do_coop()  # 执行协同作战子流程。
         self._do_solo_raid()  # 执行个人突袭子流程。
-        self.log_info("讨伐任务完成。")  # 记录任务完成。
+        self.log_info("讨伐任务结束。")  # 记录任务完成。
