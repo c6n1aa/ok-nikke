@@ -215,25 +215,33 @@ class TestRecruitTask(_DebugOffTestCase):
         self.assertIs(entry, clicked_boxes[0])  # 点击友情点单抽入口。
         self.assertIs(confirm, clicked_boxes[1])  # 点击结果确定按钮。
 
-    def test_sub_configs_skipped_when_disabled(self):
-        # 三个子招募均关闭：只进出招募界面，不执行任何招募动作。
-        self.task.config["活动免费招募"] = False
-        self.task.config["友情点招募"] = False
-        self.task.config["折扣普通招募"] = False
-        with patch.object(self.task, "ensure_screen", return_value=True), \
-                patch.object(self.task, "try_step", side_effect=_execute_step), \
-                patch.object(self.task, "wait_click_feature") as click_mock, \
-                patch.object(self.task, "wait_screen", return_value=True), \
-                patch.object(self.task, "wait_for_lobby", return_value=True), \
-                patch.object(self.task, "find_one", return_value=None), \
-                patch.object(self.task, "click_box"), \
-                patch.object(self.task, "get_box_by_name", return_value=Box(200, 700, 500, 200, name="box_recruit_result")), \
-                patch.object(self.task, "ocr", return_value=[]), \
-                patch.object(self.task, "sleep"):
+    def test_disabled_recruit_skips_navigation_without_blocking_later_run(self):
+        for key in ("活动免费招募", "友情点招募", "折扣普通招募"):
+            self.task.config[key] = False
+        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=True) as lobby, \
+                patch.object(self.task, "is_screen", return_value=True) as screen, \
+                patch.object(self.task, "transition") as enter, \
+                patch.object(self.task, "_do_free_recruit") as free, \
+                patch.object(self.task, "_submit_recruit", side_effect=AssertionError("不能提交其他招募")), \
+                patch.object(self.task, "wait_click_feature"), patch.object(self.task, "wait_for_lobby", return_value=True):
             self.task.run()
-        clicked_features = [c.args[0] for c in click_mock.call_args_list]
-        self.assertEqual(["gacha", "lobby"], clicked_features)  # 两个子招募均关闭：只进出不招募。
-        self.assertTrue(self.task.is_done("recruit", "day"))  # 无招募内容时流程仍完整走完并标记完成。
+            enter.assert_not_called()
+            lobby.assert_not_called()
+            self.assertFalse(self.task.is_done("recruit"))
+            self.assertFalse(self.task.is_completed())
+            screen.return_value = False
+            self.task.run()
+            lobby.assert_called_once_with("lobby", raise_on_fail=False)
+            self.task.config["活动免费招募"] = True
+            self.task.run()
+            self.assertTrue(self.task.is_completed())
+            self.task.config["活动免费招募"] = False
+            self.assertFalse(self.task.is_completed())
+            self.task.config["活动免费招募"] = True
+            self.task.run()
+            free.assert_called_once_with()
+            enter.assert_called_once()
+        self.assertFalse(issues)
 
     def test_ordinary_recruit_clicks_confirm(self):
         # 折扣普通招募：首屏未找到入口→翻页→点入口→点确认→跳过动画→点确定。
@@ -369,11 +377,20 @@ class TestRecruitTask(_DebugOffTestCase):
             with self.assertRaises(WaitFailedException):
                 self.task._find_free_recruit_entry()
 
-    def test_find_entry_exhausts_pages_returns_none(self):
-        with patch.object(self.task, "find_one", return_value=None), \
-                patch.object(self.task, "wait_click_feature", return_value=True), \
-                patch.object(self.task, "sleep"):
-            self.assertIsNone(self.task._find_recruit_entry("recruit_social_point_single"))
+    def test_both_searches_check_six_pages_with_at_most_five_flips(self):
+        target = Box(100, 100, 30, 10, name="免费")
+        for free in (True, False):
+            for hit in (1, 6, None):
+                checks = hit or 6
+                results = [None] * (checks - 1) + [target if hit else None]
+                with self.subTest(free=free, hit=hit), \
+                        patch.object(self.task, "get_box_by_name", return_value=target), \
+                        patch.object(self.task, "wait_ocr" if free else "find_one", side_effect=results) as probe, \
+                        patch.object(self.task, "wait_click_feature", side_effect=[True] * (checks - 1)) as flip:
+                    found = self.task._find_free_recruit_entry() if free else self.task._find_recruit_entry("social")
+                self.assertIs(target if hit else None, found)
+                self.assertEqual(checks, probe.call_count)
+                self.assertEqual(["recruit_next_page"] * (checks - 1), [c.args[0] for c in flip.call_args_list])
 
     def test_find_entry_stops_when_next_page_missing(self):
         # 翻到最后一页（无下一页按钮）仍找不到入口：结束查找并返回 None。

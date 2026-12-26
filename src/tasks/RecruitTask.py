@@ -38,32 +38,37 @@ class RecruitTask(NikkeBaseTask):  # 招募任务：活动免费招募/友情点
             "折扣普通招募": "使用150钻进行每日折扣招募",
         })
 
-    def run(self):  # 任务执行入口：就位大厅→进入招募界面→按配置执行各招募→返回大厅标记完成。
-        self.log_info("招募任务开始。")
-        self._pending_recruit = ""
-        self._free_recruit_count = 0
+    def _enabled_steps(self):
         steps = {
             "友情点招募": self._do_social_point_recruit,
             "折扣普通招募": self._do_ordinary_recruit,
             "活动免费招募": self._do_free_recruit,
         }
-        enabled = any(self.config.get(key) for key in steps)
-        if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
-            if enabled and not self.is_done("recruit", "day"):
-                self._report_result("招募", "执行失败")
-            self.log_error("未能进入游戏大厅，中止招募任务。")  # 记录失败原因。
-            return  # 结束本次执行。
-        if self.is_done("recruit", "day"):  # 本周期内已完成则直接跳过。
-            self.log_info("今日招募已完成，跳过。")  # 记录跳过原因。
-            return  # 结束本次执行。
+        return {key: action for key, action in steps.items() if self.config.get(key)}
+
+    def is_completed(self):
+        return bool(self._enabled_steps()) and self.is_done("recruit")
+
+    def run(self):
+        self.log_info("招募任务开始。")
+        self._pending_recruit = ""
+        self._free_recruit_count = 0
+        steps = self._enabled_steps()
+        if not steps or self.is_done("recruit"):
+            self.log_info("今日招募已完成，跳过。" if steps else "招募无启用项目，跳过。")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
+        if not self.ensure_screen("lobby", raise_on_fail=False):
+            self._report_result("招募", "执行失败")
+            self.log_error("未能进入游戏大厅，中止招募任务。")
+            return
         success = self.try_step(lambda: self._do_recruit(steps), name="招募", raise_on_fail=False)
         if self._pending_recruit:
             self.log_warning(f"{self._pending_recruit}已尝试提交，结果未确认，请核实后再运行。")
             self._report_result("招募", "待核实")
             return
         if not success:
-            if not enabled:
-                self._resolve_issue("招募")
             self.log_warning("招募流程多次失败，跳过。")  # 记录失败原因。
             return  # 结束本次执行。
         self.mark_done("recruit", "day")  # 记录本周期已完成。
@@ -100,20 +105,22 @@ class RecruitTask(NikkeBaseTask):  # 招募任务：活动免费招募/友情点
             raise WaitFailedException("box_free_recruit_text 特征缺失") from None  # 抛异常由 try_step 恢复；原 ValueError 只是取框细节，不保留上下文。
         if text_box is None:  # 区域无效（如无可用帧）。
             raise WaitFailedException("box_free_recruit_text 区域无效")  # 抛异常由 try_step 恢复。
-        for _ in range(_MAX_RECRUIT_PAGES):  # 有限翻页，避免特征缺失时死循环。
+        for page in range(1, _MAX_RECRUIT_PAGES + 1):  # 有限翻页，避免特征缺失时死循环。
             if self.wait_ocr(box=text_box, match=_FREE_RECRUIT_PATTERN, time_out=3, raise_if_not_found=False):  # 在免费文字区域内识别「免费」。
                 return text_box  # 返回该区域作为点击目标。
-            if not self.wait_click_feature("recruit_next_page", time_out=3, raise_if_not_found=False, after_sleep=3):  # 点击下一页，等待3秒确保界面稳定。
+            if page == _MAX_RECRUIT_PAGES or not self.wait_click_feature(
+                    "recruit_next_page", time_out=3, raise_if_not_found=False, after_sleep=3):  # 点击下一页，等待3秒确保界面稳定。
                 break  # 无下一页按钮（已到最后一页）结束查找。
         self.log_warning("翻遍招募页签未找到活动免费招募入口")  # 记录查找失败。
         return None  # 返回未找到。
 
     def _find_recruit_entry(self, feature_name):  # 在当前招募页签查找目标入口，找不到则点击下一页直到翻遍所有页签。
-        for _ in range(_MAX_RECRUIT_PAGES):  # 有限翻页，避免特征缺失时死循环。
+        for page in range(1, _MAX_RECRUIT_PAGES + 1):  # 有限翻页，避免特征缺失时死循环。
             found = self.find_one(feature_name)  # 当前页查找目标入口。
             if found is not None:  # 命中。
                 return found  # 返回入口框。
-            if not self.wait_click_feature("recruit_next_page", time_out=3, raise_if_not_found=False, after_sleep=3):  # 点击下一页，等待3秒确保界面稳定。
+            if page == _MAX_RECRUIT_PAGES or not self.wait_click_feature(
+                    "recruit_next_page", time_out=3, raise_if_not_found=False, after_sleep=3):  # 点击下一页，等待3秒确保界面稳定。
                 break  # 无下一页按钮（已到最后一页）结束查找。
         self.log_warning(f"翻遍招募页签未找到入口：{feature_name}")  # 记录查找失败。
         return None  # 返回未找到。
