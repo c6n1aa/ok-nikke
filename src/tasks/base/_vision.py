@@ -129,15 +129,20 @@ class VisionMixin:
         elif box is None:  # 缺省：固定在活动列表面板框内匹配（不在面板外乱匹配）。
             box = self.get_box_by_name(event_banner.SEARCH_BOX)
         row_width = event_banner.row_width(self.width, self.height)  # 当前分辨率下的行宽（像素）。
-        template = event_banner.build_row_template(image, row_width)  # 基准尺度模板（未命中时的诊断也用这一份）。
-        for scale in (1.0,) + event_banner.FALLBACK_SCALES:  # 先基准尺度；命中即返回，不会白跑兜底档位。
-            scaled = template if scale == 1.0 else event_banner.build_row_template(image, row_width, scale)
+        template = event_banner.build_row_template(image, row_width)
+        # 单候选走框架的最大值匹配。基准尺度保留分数作诊断，返回前仍按原阈值判定。
+        reuse_score = limit == 1 and threshold >= 0.001
+        best = self.find_one(feature_name, template=template, box=box,
+                             threshold=0.001 if reuse_score else threshold, limit=limit)
+        if best is not None and (not reuse_score or best.confidence >= threshold):
+            return best
+        for scale in event_banner.FALLBACK_SCALES:
+            scaled = event_banner.build_row_template(image, row_width, scale)
             found = self.find_one(feature_name, template=scaled, box=box, threshold=threshold, limit=limit)
-            if found is not None:  # 命中该活动所在行。
+            if found is not None:
                 return found
-        # 未命中：用极低阈值再取一次基准尺度的最高分，把「差多少」记进日志。
-        # 只判「命中/未命中」时，实机失败现场无法区分「卡片不在列表里」与「在列表里但匹配不上」。
-        best = self.find_one(feature_name, template=template, box=box, threshold=0.001, limit=1)
+        if not reuse_score:
+            best = self.find_one(feature_name, template=template, box=box, threshold=0.001, limit=1)
         if best is not None:  # 极低阈值下总能取到最优解，confidence 即 CCOEFF 归一化最高分。
             self.log_debug(f"活动 {feature_name} 未达阈值 {threshold}：最高匹配分 {best.confidence:.3f} @ {best}")
         return None  # 所有尺度都没超过阈值：该活动当前不在列表里。

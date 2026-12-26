@@ -105,7 +105,7 @@ class EventListMixin:
         snapshot = event_calendar.load_snapshot()  # 应用启动已在后台静默刷新，纯本地读。
         if refresh and (snapshot is None or not snapshot.is_fresh()):  # 无快照或已过新鲜期（30 分钟 / 跨过官方时区 05:00 刷新），且允许联网。
             snapshot = event_calendar.refresh()  # 刷新（内部含保底包兜底，不抛异常）。
-        events = list(snapshot.pick_events(2)) if snapshot is not None else []
+        events = snapshot.pick_events(2, started_only=True) if snapshot is not None else []
         return events, snapshot
 
     def _find_event_row(self, event):  # 用官方活动图在列表内 banner 匹配定位该活动所在行，返回行 Box 或 None。

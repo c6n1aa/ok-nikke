@@ -3,6 +3,7 @@
 import os
 import time
 import unittest
+from dataclasses import replace
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import numpy as np
@@ -340,10 +341,13 @@ class TestEventTask(_DebugOffTestCase):
         live = _fake_event('live', '新活动', 'https://cdn/live.png')
         self.task.mark_done(event_done_key(event_identity('live')), 'day')  # 在架活动：保留。
         self.task.mark_done(event_done_key(event_identity('live'), 'shop'), 'day')  # 在架活动的子流程键：保留。
-        self.task.mark_done(event_done_key(event_identity('old')), 'day')  # 已轮换：清掉。
-        self.task.mark_done(event_done_key(event_identity('old'), 'checkin'), 'day')  # 已轮换的子流程键：清掉。
-        self.task.mark_done('event', 'day')  # 旧版聚合键：顺手清掉。
-        with patch.object(self.task, '_pending_events', return_value=[live]):
+        self.task.config['_execution_states'] = {
+            **self.task.config['_execution_states'],
+            event_done_key('old'): '2020-01-01T05:00:00+09:00',
+            event_done_key('old', 'checkin'): '2020-01-01T05:00:00+09:00',
+        }
+        self.task.mark_done('event', 'day')
+        with patch.object(event_calendar, 'load_snapshot', return_value=_snapshot([live])):
             self.task._prune_identity_keys()
         states = self.task.config['_execution_states']
         self.assertIn(event_done_key(event_identity('live')), states)
@@ -354,7 +358,7 @@ class TestEventTask(_DebugOffTestCase):
 
     def test_prune_identity_keys_noop_without_local_events(self):
         self.task.mark_done(event_done_key(event_identity('old')), 'day')
-        with patch.object(self.task, '_pending_events', return_value=[]):
+        with patch.object(event_calendar, 'load_snapshot', return_value=_snapshot([])):
             self.task._prune_identity_keys()
         self.assertIn(event_done_key(event_identity('old')), self.task.config['_execution_states'])  # 无清单时不动配置。
 
@@ -507,10 +511,32 @@ class TestEventTask(_DebugOffTestCase):
         assert_called_once_semantic(transition_mock, 'event_main', click=self.task._click_back_to_menu)
 
     def test_probe_menu_entries_stops_at_first_hit(self):
-        # 活动菜单可见性判据：挑战/任务/商店任一命中即菜单在（命中即短路，不查其余入口）。
-        with patch.object(self.task, '_probe_entry', side_effect=lambda label: label == '任务') as probe_mock:
+        with patch.object(self.task, '_optional_box', side_effect=lambda name: name), \
+                patch.object(self.task, 'ocr', side_effect=[[Box(1, 1, 2, 2, name='挑战')]]) as ocr:
             self.assertTrue(self.task._probe_menu_entries())
-        self.assertEqual(['挑战', '任务'], [call.args[0] for call in probe_mock.call_args_list])
+        self.assertEqual(1, ocr.call_count)
+        self.assertEqual('box_event_menu_band', ocr.call_args.kwargs['box'])
+        self.assertEqual(['挑战', '任务', '商店'], [p.pattern for p in ocr.call_args.kwargs['match']])
+
+    def test_menu_probe_scans_each_region_once_and_does_not_reuse_previous_results(self):
+        calls = []
+
+        def ocr(box, match):
+            calls.append((box, [p.pattern for p in match]))
+            # 专属任务区域里的商店文字不能被识别为菜单。
+            return [p for p in match if p.search('商店')] if box == 'box_event_menu_mission' else []
+
+        with patch.object(self.task, '_optional_box', side_effect=lambda name: name), \
+                patch.object(self.task, 'ocr', side_effect=ocr):
+            self.assertFalse(self.task._probe_menu_entries())
+        self.assertEqual([('box_event_menu_band', ['挑战', '任务', '商店']),
+                          ('box_event_menu_band_small', ['挑战', '任务', '商店']),
+                          ('box_event_menu_mission', ['任务'])], calls)
+        with patch.object(self.task, '_optional_box', side_effect=[None, None, 'mission']), \
+                patch.object(self.task, 'ocr', side_effect=[['任务']]) as fresh:
+            self.assertTrue(self.task._probe_menu_entries())
+        self.assertEqual('mission', fresh.call_args.kwargs['box'])
+        self.assertEqual(['任务'], [p.pattern for p in fresh.call_args.kwargs['match']])
 
     def test_probe_story_sub_page_needs_sub_entry_without_menu(self):
         # 剧情子页面判据 = 在活动主页 + 没有活动菜单 + 只有「加成」类剧情入口。
@@ -544,6 +570,33 @@ class TestEventTask(_DebugOffTestCase):
             self.task._process_event_list()
         warn_mock.assert_called_once()  # 只告警一次（汇总）。
         self.assertIn('key1', warn_mock.call_args.args[0])
+
+    def test_future_events_do_not_replace_active_or_undated_entries(self):
+        now = int(time.time())
+        current = replace(_fake_event('current', '当前', ''), start_time=now)
+        fallback = _fake_event('unknown', '保底', '')
+        events = [replace(current, key='future1', start_time=now + 100),
+                  replace(current, key='future2', start_time=now + 200), fallback, current]
+        with patch.object(time, 'time', return_value=now), \
+                patch.object(event_calendar, 'load_snapshot', return_value=_snapshot(events)), \
+                patch.object(event_calendar, 'refresh', side_effect=AssertionError('不应联网')):
+            self.assertEqual([current, fallback], self.task._todo_events())
+            self.task.mark_done(event_done_key('current'))
+            self.task.mark_done(event_done_key('unknown'))
+            self.assertTrue(self.task.is_completed())
+            self.assertFalse(self.task._todo_events())
+
+    def test_prune_keeps_unselected_windows_and_current_day_progress(self):
+        now = int(time.time())
+        events = [replace(_fake_event(key, key, ''), start_time=now + offset)
+                  for key, offset in [('tomorrow', 86400), ('one', -60), ('two', -120), ('three', -180)]]
+        keys = {event_done_key('tomorrow'), event_done_key('three', 'checkin')}
+        self.task.config['_execution_states'] = dict.fromkeys(keys, '2020-01-01T05:00:00+09:00')
+        self.task.mark_done(event_done_key('temporarily_missing', 'checkin'))
+        with patch.object(event_calendar, 'load_snapshot', return_value=_snapshot(events)):
+            self.task._prune_identity_keys()
+        self.assertTrue(keys.issubset(self.task.config['_execution_states']))
+        self.assertTrue(self.task.is_done(event_done_key('temporarily_missing', 'checkin')))
 
     def test_pending_events_filters_expired(self):
         # 快照里的过期活动被剔除（end_time 已过不再空扫）；end_time=0 的时间未知活动保留。

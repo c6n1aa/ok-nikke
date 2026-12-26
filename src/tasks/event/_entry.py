@@ -48,8 +48,18 @@ class EventEntryMixin:
         return (self._probe_event_main() or self.is_screen("event_stage_page")  # 主页 / 剧情关卡页。
                 or self.is_screen("event_challenge_page") or self._detail_page_open())  # 挑战页 / 详情页（任一命中即视为在活动内）。
 
-    def _probe_menu_entries(self):  # 活动菜单入口是否可见（大活动地图页 / 小活动主页都有这些入口）。
-        return any(self._probe_entry(label) for label in _MENU_PROBE_ENTRIES)  # 任一菜单入口命中即菜单在。
+    def _probe_menu_entries(self):
+        # 这里只判断菜单是否存在。共享菜单带一次匹配所有关键词，专属区仍只匹配自己的入口。
+        patterns = [p for label in _MENU_PROBE_ENTRIES for p in _ENTRIES[label]]
+        for region in self._menu_boxes():
+            if self.ocr(box=region, match=patterns.copy()):
+                return True
+        for label in _MENU_PROBE_ENTRIES:
+            for name in _ENTRY_EXTRA_BOXES.get(label, ()):
+                region = self._optional_box(name)
+                if region is not None and self.ocr(box=region, match=list(_ENTRIES[label])):
+                    return True
+        return False
 
     def _probe_story_sub_page(self):  # 是否处于大活动剧情子页面：左上标题同为「剧情活动」，但只有小活动同款剧情入口、没有活动菜单。
         if not self._probe_event_main() or self._probe_menu_entries():  # 不在活动主页，或活动菜单在（= 菜单页）。

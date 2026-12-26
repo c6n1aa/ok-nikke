@@ -1,3 +1,4 @@
+from src import event_calendar
 from src.tasks.event._challenge import EventChallengeMixin  # 活动挑战。
 from src.tasks.event._checkin import EventCheckinMixin  # 活动签到印章。
 from src.tasks.event._claim import EventClaimMixin  # 「全部领取」按钮原语。
@@ -149,13 +150,19 @@ class EventTask(EventEntryMixin, EventListMixin, EventStoryMixin, EventStageMixi
         self.log_debug(f"已清除 {removed} 条活动完成状态")  # 记录清理数量，便于排查。
 
     def _prune_identity_keys(self):  # 清理配置里已不在当前活动清单里的身份键（活动轮换后完成状态不再累积）。
-        identities = set(self._live_identities())  # 当前快照的在架活动身份。
+        snapshot = event_calendar.load_snapshot()
+        if self._in_debug() or snapshot is None or not snapshot.is_fresh():
+            return
+        # 清理依据是全部未过期活动，不能受本轮两个执行名额限制。
+        identities = set(self._live_identities(snapshot.pick_events(None)))  # 当前快照的在架活动身份。
         if not identities:  # 无本地活动清单（离线/无快照）：不动，避免把好数据删掉。
             return  # 结束清理。
 
         def stale(key):  # 该键是否属于已轮换掉的身份（含其子流程键）。
             if not key.startswith(_EVENT_KEY_PREFIX):  # 非身份键。
                 return key == _LEGACY_DONE_KEY  # 旧版聚合键顺手清掉。
+            if self.is_done(key):  # 同日清单暂缺时仍保留已确认记录，避免重复执行。
+                return False
             rest = key[len(_EVENT_KEY_PREFIX):]  # 去掉前缀后的「身份[_流程]」段。
             return not any(rest == identity or rest.startswith(identity + "_") for identity in identities)  # 身份段不在在架清单内。
 

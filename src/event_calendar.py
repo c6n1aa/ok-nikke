@@ -21,6 +21,7 @@ import time  # 重试间隔、快照时间、过期判定。
 import urllib.error  # 捕获 HTTPError 以区分 4xx/5xx。
 import urllib.request  # 拉取日历与活动图（纯标准库，不新增依赖）。
 from dataclasses import asdict, dataclass  # 活动条目/快照结构与其 JSON 化。
+from enum import Enum, auto
 
 from src.game_time import day_reset_time  # 官方时区（UTC+9）的每日刷新时刻：快照新鲜期的跨天判定。
 
@@ -62,6 +63,13 @@ class CalendarEvent:
         return strip_banner_prefix(self.key)
 
 
+class WindowState(Enum):
+    UNKNOWN = auto()
+    OPEN = auto()
+    LATER_TODAY = auto()
+    CLOSED = auto()
+
+
 @dataclass(frozen=True)
 class CalendarSnapshot:
     """一次日历拉取的快照。fetched_at 为 0 表示没拿到线上数据（events 为保底包内容）。"""
@@ -95,67 +103,62 @@ class CalendarSnapshot:
         """某分类的状态条目（不存在时为空列表）。"""
         return list(self.status.get(category) or [])
 
-    def status_window(self, event_type):
-        """状态段里 type 匹配条目的开放窗口 (start_time, end_time)（unix 秒）；无该条目或时间不可用返回 None。
-
-        状态段的时间是接口原文的字符串（events 段已在 parse_events 里转成 int），这里统一转 int。
-        """
+    def _status_periods(self, event_type, *, prefix=False):
+        """精确匹配讨伐类型或按前缀匹配应援段。保留无效时段，以免误判今日已结束。"""
         for items in self.status.values():
-            for item in items or []:
-                if not isinstance(item, dict) or item.get("type") != event_type:
+            if not isinstance(items, (list, tuple)):
+                continue
+            for item in items:
+                if not isinstance(item, dict):
                     continue
-                try:
-                    return (int(item["start_time"]), int(item["end_time"]))
-                except (KeyError, TypeError, ValueError):  # 字段缺失或非数字。
-                    return None
-        return None
-
-    def status_windows(self, event_type_prefix):
-        """状态段里 type 以 event_type_prefix 开头的全部开放窗口 [(start, end), ...]（时间不可用跳过）。
-
-        用于一段玩法被拆成多个连续子窗口的场景（如冠军竞技场应援按 64强→决赛 分 6 段，
-        type 形如 ArenaChampionBetting64），单段精确匹配的 status_window 覆盖不到，故按前缀一次取全。
-        """
-        windows = []
-        for items in self.status.values():
-            for item in items or []:
-                if not isinstance(item, dict) or not str(item.get("type") or "").startswith(event_type_prefix):
-                    continue
-                try:
-                    windows.append((int(item["start_time"]), int(item["end_time"])))
-                except (KeyError, TypeError, ValueError):  # 字段缺失或非数字。
-                    continue
-        return windows
-
-    def status_window_type(self, event_type_prefix, now=None):
-        """状态段里 type 以 event_type_prefix 开头、且当前时刻落在其窗口内的 type；无命中返回 None。
-
-        冠军竞技场应援按 64强→决赛 分 6 段（type 形如 ArenaChampionBetting32），段号决定进哪个
-        应援界面，故除窗口时间外还要取回 type 本身。now 参数供测试注入当前时间（unix 秒）。
-        """
-        now = time.time() if now is None else now
-        for items in self.status.values():
-            for item in items or []:
-                if not isinstance(item, dict) or not str(item.get("type") or "").startswith(event_type_prefix):
+                kind = str(item.get("type") or "")
+                if not (kind.startswith(event_type) if prefix else kind == event_type):
                     continue
                 try:
                     start, end = int(item["start_time"]), int(item["end_time"])
-                except (KeyError, TypeError, ValueError):  # 字段缺失或非数字。
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    yield kind, None
                     continue
-                if start <= now <= end:
-                    return str(item["type"])
+                yield kind, (start, end) if start <= end else None
+
+    def status_window(self, event_type):
+        return next((period for _, period in self._status_periods(event_type) if period), None)
+
+    def status_windows(self, event_type_prefix):
+        return [period for _, period in self._status_periods(event_type_prefix, prefix=True) if period]
+
+    def status_window_type(self, event_type_prefix, now=None):
+        """返回当前应援段的类型，段号决定进入哪个界面。"""
+        now = time.time() if now is None else now
+        for kind, period in self._status_periods(event_type_prefix, prefix=True):
+            if period and period[0] <= now <= period[1]:
+                return kind
         return None
 
-    def pick_events(self, count=1, now=None):
-        """按开始时间倒序取前 count 个未过期活动（最新在前；时间缺失记 0 的排最后，同时间保持接口顺序）。
+    def window_state(self, event_type, *, prefix=False, now=None) -> WindowState:
+        """时段无序且可能重叠。当前开放优先，其次是下次游戏日刷新前的窗口。"""
+        now = time.time() if now is None else now
+        reset = day_reset_time(now) + 24 * 3600
+        state = WindowState.CLOSED
+        for _, period in self._status_periods(event_type, prefix=prefix):
+            if period is None:
+                if state == WindowState.CLOSED:
+                    state = WindowState.UNKNOWN
+                continue
+            start, end = period
+            if start <= now <= end:
+                return WindowState.OPEN
+            if now < start < reset:
+                state = WindowState.LATER_TODAY
+        return state
 
-        两个 EventTask 并行时各认一个：最新取 [0]、次新取 [1]。count=None 返回全部（仍按时间倒序）。
-        end_time 已过期的活动直接剔除（接口偶发含过期条目时不再空扫）；end_time=0 视为时间未知，保留。
-        now 参数供测试注入当前时间（unix 秒），缺省取真实时间。
-        """
-        ordered = sorted(self.events, key=lambda event: -event.start_time)
-        cutoff = time.time() if now is None else now  # 过期判定用当前时间。
-        ordered = [event for event in ordered if not event.end_time or event.end_time > cutoff]
+    def pick_events(self, count=1, now=None, *, started_only=False):
+        """按开始时间从新到旧选活动。执行前排除尚未开始的活动，时间未知的保底项排最后。"""
+        now = time.time() if now is None else now
+        ordered = sorted((event for event in self.events
+                          if (not event.end_time or event.end_time > now)
+                          and (not started_only or event.start_time <= now)),
+                         key=lambda event: -event.start_time)
         return ordered if count is None else ordered[:max(0, count)]
 
 

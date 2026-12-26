@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import cv2
@@ -383,6 +384,29 @@ class TestEventCalendarSnapshot(unittest.TestCase):
         self.assertEqual([{'name': 'Coop'}], loaded.status_of('raid'))
         self.assertEqual([], loaded.status_of('arena'))  # 不存在的分类返回空列表。
 
+    def test_window_state_uses_game_day_and_all_matching_periods(self):
+        reset = event_calendar.day_reset_time(1798286400)
+        now = reset + 18 * 3600
+        tomorrow = reset + 24 * 3600
+        state = event_calendar.WindowState
+
+        def item(start, end, kind='SoloRaid'):
+            return {'type': kind, 'start_time': start, 'end_time': end}
+
+        closed = item(now - 60, now - 1)
+        later = item(tomorrow - 10, tomorrow + 50)
+        for expected, entries in (
+            (state.CLOSED, [closed, item(tomorrow, tomorrow + 60)]),
+            (state.CLOSED, [item(now, now + 60, 'SoloRaidOther')]),
+            (state.UNKNOWN, [item('bad', now), item(now + 1, now)]),
+            (state.LATER_TODAY, [closed, later]),
+            (state.OPEN, [later, closed, item(now, now + 10)]),
+            (state.OPEN, [item(None, now), item(now - 10, now), later]),
+        ):
+            with self.subTest(entries=entries):
+                snapshot = event_calendar.CalendarSnapshot(now, (), {'raid': entries})
+                self.assertEqual(snapshot.window_state('SoloRaid', now=now), expected)
+
     def test_status_window_reads_string_times(self):
         # 状态段的时间是接口原文的字符串，status_window 统一转 int 供比较。
         snapshot = event_calendar.CalendarSnapshot(fetched_at=1, events=(), status={'raid': [
@@ -509,12 +533,13 @@ class TestEventCalendarSnapshot(unittest.TestCase):
             os.makedirs(cache_dir)
             previous = event_calendar.CalendarSnapshot(fetched_at=1700000000, events=(), status={'raid': [{'name': 'old'}]})
             event_calendar.save_snapshot(previous, cache_dir)
-            before = open(event_calendar.snapshot_path(cache_dir), encoding='utf-8').read()
+            path = Path(event_calendar.snapshot_path(cache_dir))
+            before = path.read_bytes()
             with patch.object(event_calendar, 'fetch_calendar', side_effect=OSError('模拟断网')), \
                     patch.object(event_calendar, 'download_banner'):
                 snapshot = event_calendar.refresh(cache_dir=cache_dir, bundled_dir=os.path.join(tmp, 'bundled'),
                                                 attempts=1)
-            after = open(event_calendar.snapshot_path(cache_dir), encoding='utf-8').read()
+            after = path.read_bytes()
         self.assertEqual(0, snapshot.fetched_at)  # 没拉到线上数据。
         self.assertEqual((), snapshot.events)  # 无保底包时清单为空，但不抛异常。
         self.assertEqual(before, after)  # 旧快照不被空数据覆盖。
@@ -960,6 +985,38 @@ class TestEventRowMatch(TaskTestCase):
     task: HarvestTask
 
     config = config
+
+    def test_miss_logs_base_score_without_repeating_match(self):
+        from ok.feature.Box import Box
+
+        self.set_image(EVENT_LIST)
+        score = Box(1, 2, 33, 22, confidence=0.7999)
+        with patch.object(self.task, "find_one", side_effect=[score] + [None] * len(event_banner.FALLBACK_SCALES)) as find, \
+                patch.object(self.task, "log_debug") as debug:
+            self.assertIsNone(self.task.find_event_row("negative", BANNER))
+        self.assertEqual(1 + len(event_banner.FALLBACK_SCALES), find.call_count)
+        self.assertTrue(any("最高匹配分" in c.args[0] for c in debug.call_args_list))
+        for invocation in find.call_args_list[1:]:
+            self.assertEqual(0.8, invocation.kwargs["threshold"])
+
+    def test_base_threshold_and_fallback_preserve_hit_order(self):
+        from ok.feature.Box import Box
+
+        self.set_image(EVENT_LIST)
+        exact = Box(1, 2, 33, 22, confidence=0.8)
+        below = Box(2, 3, 30, 20, confidence=0.79)
+        for results in ([exact], [below, exact], [None, None, exact]):
+            with self.subTest(expected_calls=len(results)), patch.object(self.task, "find_one", side_effect=results) as find:
+                self.assertIs(exact, self.task.find_event_row("positive", BANNER))
+                self.assertEqual(len(results), find.call_count)
+
+    def test_special_limits_do_not_lower_match_threshold(self):
+        self.set_image(EVENT_LIST)
+        for threshold, limit in ((0, 1), (0.8, 2), (0.8, 0)):
+            with self.subTest(threshold=threshold, limit=limit), patch.object(self.task, "find_one") as find:
+                self.assertIs(find.return_value, self.task.find_event_row("test", BANNER, threshold=threshold, limit=limit))
+                self.assertEqual(threshold, find.call_args.kwargs["threshold"])
+                self.assertEqual(limit, find.call_args.kwargs["limit"])
 
     def test_matches_row_at_2560x1440(self):
         self.set_image(EVENT_LIST)
