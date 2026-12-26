@@ -120,8 +120,13 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $stage = Join-Path $PWD 'dist/ok-nikke'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          git archive --format=tar $tag -o src.tar
+          # 只归档标签内容，测试时还原到工作区的图片不随包分发。
+          git archive --format=tar -o src.tar $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to archive portable sources' }
           tar -xf src.tar -C $stage
+          if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $stage 'tests/images'))) {
+            throw 'Unexpected portable source contents'
+          }
           Remove-Item src.tar
           Move-Item python, git, ok-nikke.exe, version.txt $stage
           New-Item -ItemType Directory -Path (Join-Path $stage 'configs') -Force | Out-Null

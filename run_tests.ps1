@@ -7,6 +7,9 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    & $pythonExe scripts/prepare_test_images.py
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare offline test images.' }
+
     foreach ($test in Get-ChildItem -LiteralPath tests -Filter 'Test*.py' -File -ErrorAction Stop) {
         Write-Host "Running tests in $($test.FullName)"
         $timer = [System.Diagnostics.Stopwatch]::StartNew()

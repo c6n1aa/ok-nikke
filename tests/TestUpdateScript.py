@@ -322,9 +322,19 @@ class TestPortableTarget(unittest.TestCase):
         git('init', '-q')
         git('config', 'user.name', 'test')
         git('config', 'user.email', 'test@example.invalid')
+        # 旧便携包随附截图，新标签不再跟踪。来回切换均应保留用户数据和已有依赖。
+        image = Path('tests/images/example.png')
         for base in (remote, self.root):
             (base / '.gitignore').write_text('ok-nikke.exe\n', encoding='utf-8')
             (base / 'update.py').touch()
+            (base / image.parent).mkdir(parents=True)
+            (base / image).write_bytes(b'fixture')
+        old_dep = self.root / 'python/Lib/site-packages/legacy/__init__.py'
+        old_dep.parent.mkdir(parents=True)
+        old_dep.write_bytes(b'legacy')
+        config = self.root / 'configs/preferences.json'
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('{}', encoding='utf-8')
         (remote / 'main.py').write_text('github', encoding='utf-8')
         git('add', '-A')
         git('commit', '-qm', 'base')
@@ -338,6 +348,8 @@ class TestPortableTarget(unittest.TestCase):
         git('tag', '-a', 'v1.1.0', '-m', 'github')
         git('update-index', '--force-remove', 'ok_templates')
         (remote / '.gitmodules').unlink()
+        (remote / image).unlink()
+        (remote / '.gitignore').write_text('ok-nikke.exe\n/tests/images/\n', encoding='utf-8')
         (remote / 'main.py').write_text('cnb', encoding='utf-8')
         (remote / 'mirror-only.txt').touch()
         git('add', '-A')
@@ -350,7 +362,7 @@ class TestPortableTarget(unittest.TestCase):
         launch = self.enterContext(patch.object(update, 'relaunch_app'))
         options = ['--root', self.folder, '--git-exe', git_exe, '--git-url', str(remote),
                    '--no-relaunch', '--no-pip']
-        for tag, content in (('v1.1.0', 'github'), ('v1.2.0', 'cnb'), ('v1.1.0', 'github')):
+        for tag, content in [('v1.2.0', 'cnb'), ('v1.1.0', 'github')] * 2:
             with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
                 code = update.main([*options, '--target', tag])
             self.assertEqual(0, code, stdout.getvalue() + stderr.getvalue())
@@ -360,6 +372,13 @@ class TestPortableTarget(unittest.TestCase):
             self.assertEqual(content == 'github',
                              git('ls-files', '-s', 'ok_templates', cwd=self.root).startswith('160000'))
             self.assertTrue((self.root / 'ok-nikke.exe').exists())
+            if tag == 'v1.1.0':
+                self.assertEqual(b'fixture', (self.root / image).read_bytes())
+            else:
+                self.assertFalse((self.root / image).exists())
+                self.assertEqual('', git('ls-files', '--', 'tests/images', cwd=self.root))
+            self.assertEqual(b'legacy', old_dep.read_bytes())
+            self.assertEqual('{}', config.read_text(encoding='utf-8'))
             self.assertEqual('', update.update_target_error(self.folder, git_exe))
 
         # 本地忽略文件不会出现在 status 中，检出时仍需保留。

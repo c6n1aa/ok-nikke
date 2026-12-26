@@ -53,12 +53,17 @@ class TestCnbMirror(unittest.TestCase):
         (self.source / 'uv.lock').write_bytes(b'newer')
         self.git(self.source, 'commit', '-qam', 'after tagging')
         (self.source / 'build.exe').write_bytes(b'untracked')
+        screenshots = self.source / 'tests/images'
+        screenshots.mkdir(parents=True)
+        (screenshots / 'main.png').write_bytes(b'local fixture')
         before = self.git(self.source, 'status', '--porcelain')
 
         second = self.sync('v1.1.0')
         self.assertEqual(self.git(self.remote, 'rev-parse', 'main', 'v1.1.0', 'main^', 'v1.0.0').splitlines(),
                          [second, second, first, first])
         self.assertEqual(self.git(self.source, 'status', '--porcelain'), before)
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', 'v1.1.0', '--', 'tests/images'), '')
+        self.assertEqual((screenshots / 'main.png').read_bytes(), b'local fixture')
         self.assertEqual(self.git(self.remote, 'show', 'v1.1.0:changelog/v1.1.0.md'), '本次发布说明')
 
         def snapshot(repo):

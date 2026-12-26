@@ -16,6 +16,12 @@ runs:
       shell: pwsh
       run: uv lock --check
 
+    - name: Keep test images out of release snapshots
+      shell: pwsh
+      run: |
+        $tracked = git ls-files -- tests/images
+        if ($LASTEXITCODE -ne 0 -or $tracked) { throw 'Keep tests/images on the test-images branch.' }
+
     - name: Compare delivery dependencies
       shell: pwsh
       run: ./.github/scripts/check_requirements.ps1

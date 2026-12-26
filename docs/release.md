@@ -21,6 +21,8 @@ ok-nikke/
 - 依赖来源是 `requirements.txt`（**保留 `ok-script`/`pyappify`**）。
 - 更新源出厂为 `auto`（按系统语言：中文 → CNB 镜像，其它 → GitHub），用户可在「关于 → 应用更新」切换。
 
+[测试截图](development.md#测试截图)只在开发和 CI 测试时还原。CI 拒绝主分支跟踪 `tests/images/`，便携包和 CNB 镜像均从版本标签取文件。旧版便携包正常更新到拆分后的标签时，Git 会移除原来跟踪的截图。回退到包含截图的旧标签会恢复它们。历史 Git 对象可能仍占用磁盘，更新器不额外清理旧依赖。
+
 ## 发布相关文件
 
 提交 PR 时，`.github/workflows/check.yml` 以只读权限检查依赖、静态分析、标注引用、活动解析、更新、发布说明与镜像同步。PR 和版本标签共用 `.github/actions/check`，校验 `uv.lock` 与交付依赖行，按锁定版本分别执行 Ruff 和 Pyright。只有推送 `v*` 标签才运行完整测试与发布流程。
