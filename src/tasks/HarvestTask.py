@@ -40,7 +40,20 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
         self.run_harvest()  # 收取友情点与邮箱。
         self.run_pass()  # 收取 PASS 奖励。
 
-    def run_harvest(self):  # 收获流程入口（日常编排在收尾之前调用）。
+    def _harvest_enabled(self):
+        return self.config.get("收获友情点") or self.config.get("收取邮箱")
+
+    def is_completed(self):
+        checks = []
+        if self._harvest_enabled():
+            checks.append(self.is_done("harvest"))
+        if self.config.get("PASS"):
+            checks.append(self.is_done("pass"))
+        return bool(checks) and all(checks)
+
+    def run_harvest(self):
+        if not self._harvest_enabled():
+            return  # 收获流程入口（日常编排在收尾之前调用）。
         if self.is_done("harvest", "day"):  # 本周期内已完成则直接跳过。
             self.log_info("今天已收获过，跳过。")  # 记录跳过原因。
             return  # 结束本次执行。
@@ -59,27 +72,25 @@ class HarvestTask(NikkeBaseTask):  # 定义收获子任务类：收取友情点�
         self.mark_done("harvest", "day")  # 记录本周期已完成。
         self.log_info("收获完成。")  # 记录子流程完成。
 
-    def run_pass(self):  # PASS 流程入口（日常编排在收尾之后调用）。
-        if self.is_done("pass", "day"):  # 本周期内已完成则直接跳过。
-            self.log_info("今天已收取PASS，跳过。")  # 记录跳过原因。
-            return  # 结束本次执行。
-        if not self.ensure_screen("lobby", raise_on_fail=False):  # 先就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
-            if self.config.get("PASS"):
-                self._report_result("PASS", "执行失败")
-            self.log_error("未能进入游戏大厅，中止PASS收取。")  # 记录失败原因。
-            return  # 结束本次执行。
-        if self.config.get("PASS"):  # 开关开启时才执行 PASS 流程。
-            self._pass_pending = False
-            if not self.try_step(self._combined_step, name="PASS", raise_on_fail=False):
-                return
-            if self._pass_pending:
-                self._report_result("PASS", "待核实")
-                return
-        else:  # PASS 开关关闭。
-            self._report_result("PASS", "已跳过")  # 记录跳过原因。
-        self.mark_done("pass", "day")  # 记录本周期已完成。
-        if self.config.get("PASS"):
-            self.log_info("PASS 检查结束。")
+    def run_pass(self):
+        if not self.config.get("PASS"):
+            self._report_result("PASS", "已跳过")
+            return
+        if self.is_done("pass", "day"):
+            self.log_info("今天已收取PASS，跳过。")
+            return
+        if not self.ensure_screen("lobby", raise_on_fail=False):
+            self._report_result("PASS", "执行失败")
+            self.log_error("未能进入游戏大厅，中止PASS收取。")
+            return
+        self._pass_pending = False
+        if not self.try_step(self._combined_step, name="PASS", raise_on_fail=False):
+            return
+        if self._pass_pending:
+            self._report_result("PASS", "待核实")
+            return
+        self.mark_done("pass", "day")
+        self.log_info("PASS 检查结束。")
 
     def _collect_friend(self):  # 收取友情点子流程。
         # 好友入口的 y 随大厅活动横幅行数漂移，按右列区域搜索而不是按标注锚点匹配。

@@ -75,10 +75,25 @@ class TestDailyTask(TaskTestCase):
                 patch.object(self.task, "_daily_end_flow", side_effect=lambda: calls.append("end_flow")) as end_mock:
             self.task.run()  # 执行日常编排。
         end_mock.assert_called_once()  # 收尾流程执行且仅执行一次。
-        self.assertEqual(11, len(calls))  # 9 个子流程（收获拆为收获/PASS 两步）+ 1 次收尾。
-        self.assertEqual("harvest", calls[0])  # 收获流程最先执行。
-        self.assertEqual("end_flow", calls[-2])  # 收尾流程在全部子流程之后执行。
-        self.assertEqual("pass", calls[-1])  # PASS 流程在收尾之后最后执行。
+        self.assertEqual([
+            "harvest", "OutpostDefenseTask", "CashShopTask", "ShopTask", "RecruitTask",
+            "OutpostTask", "ArkTask", "RaidTask", "EventTask", "end_flow", "pass",
+        ], calls)
+
+    def test_stop_in_daily_does_not_run_remaining_tasks_or_claim_pass(self):
+        for key in _SUB_FLOW_KEYS:
+            self.task.config[key] = True
+        harvest = MagicMock()
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "get_task_by_class", return_value=harvest), \
+                patch.object(self.task, "run_task_by_class", side_effect=[None, TaskDisabledException()]) as run, \
+                patch.object(self.task, "_daily_end_flow") as end:
+            with self.assertRaises(TaskDisabledException):
+                self.task.run()
+        self.assertEqual(["OutpostDefenseTask", "CashShopTask"], [c.args[0].__name__ for c in run.call_args_list])
+        harvest.run_harvest.assert_called_once_with()
+        harvest.run_pass.assert_not_called()
+        end.assert_not_called()
 
     def test_run_executes_end_flow_when_all_subtasks_disabled(self):
         fake_box = Box(0, 0, 10, 10, name="box_mission_claim")  # 领取按钮区域桩。
@@ -150,6 +165,37 @@ class TestDailyTask(TaskTestCase):
             self.task._claim_current_tab(fake_box)  # 按钮永远可领，验证次数上限兜底。
         self.assertEqual(self.task._CLAIM_MAX_CLICKS, click_mock.call_count)  # 点击次数达到上限即停。
         warn_mock.assert_called_once()  # 上限触发时记录警告。
+
+    def test_claim_limit_distinguishes_last_reward_from_unconfirmed_claim(self):
+        cap = self.task._CLAIM_MAX_CLICKS
+        for still_ready in (False, True):
+            with self.subTest(still_ready=still_ready), patch.object(self.task, 'ensure_screen', return_value=True), \
+                    patch.object(self.task, '_daily_end_flow', side_effect=self.task._claim_box_missions), \
+                    patch.object(self.task, 'get_box_by_name', return_value=Box(0, 0, 10, 10)), \
+                    patch.object(self.task, '_claim_ready', side_effect=[True] * cap + [still_ready]), \
+                    patch.object(self.task, 'find_red_dot', side_effect=[None] * 3), \
+                    patch.object(self.task, 'click_box') as click, patch.object(self.task, 'log_info') as log:
+                self.task.run()
+                self.assertEqual(cap, click.call_count)
+                msg = '日常结束，请检查 每日任务奖励（待核实）。' if still_ready else '日常完成。'
+                log.assert_called_with(msg, notify=True)
+
+    def test_unconfirmed_tab_remains_in_summary_until_that_tab_is_verified(self):
+        box = Box(0, 0, 10, 10)
+        with self.task._collect_issues() as issues, \
+                patch.object(self.task, "get_box_by_name", return_value=box), \
+                patch.object(self.task, "find_red_dot", side_effect=[box, box, None, box, None, None]), \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "wait_ocr", side_effect=[None, box, box]), \
+                patch.object(self.task, "dismiss_all_popups") as dismiss, \
+                patch.object(self.task, "_claim_ready", side_effect=[False] * 4):
+            self.task._report_result("咨询", "待核实")
+            self.task._claim_box_missions()
+            self.assertEqual(issues, {"咨询": "待核实", "每周任务奖励": "待核实"})
+            self.task._claim_box_missions()
+            self.assertEqual(issues, {"咨询": "待核实"})
+        self.assertEqual(3, click.call_count)
+        self.assertEqual([call(wait_for_popup=False, time_out=5)] * 2, dismiss.call_args_list)
 
     def test_switch_to_tab_clicks_red_dot_and_verifies_subtitle(self):
         fake_box = Box(0, 0, 10, 10, name="box_mission_subtitle")  # 副标题区域桩。

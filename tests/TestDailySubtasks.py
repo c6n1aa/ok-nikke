@@ -184,12 +184,37 @@ class TestHarvestTask(_DebugOffTestCase):
         try_mock.assert_called_once_with(self.task._combined_step, name="PASS", raise_on_fail=False)  # 失败恢复回大厅重试，重试耗尽不抛异常。
         self.assertTrue(self.task.is_done("pass", "day"))
 
-    def test_run_pass_skips_pass_when_disabled_but_marks_done(self):
-        self.task.config["PASS"] = False
-        with patch.object(self.task, "ensure_screen", return_value=True), \
-                patch.object(self.task, "_combined_step", side_effect=AssertionError("PASS关闭不应执行领取流程")):
-            self.task.run_pass()
-        self.assertTrue(self.task.is_done("pass", "day"))
+    def test_disabled_groups_remain_available_after_enabling_on_same_day(self):
+        for key in ("收获友情点", "收取邮箱", "PASS"):
+            self.task.config[key] = False
+        with patch.object(self.task, "ensure_screen", return_value=True) as lobby, \
+                patch.object(self.task, "_collect_friend") as friend, \
+                patch.object(self.task, "_collect_mailbox") as mailbox, \
+                patch.object(self.task, "_combined_step") as claim:
+            self.task.run()
+            lobby.assert_not_called()
+            self.assertFalse(self.task.is_completed())
+            self.assertFalse(self.task.is_done("harvest"))
+            self.assertFalse(self.task.is_done("pass"))
+            self.task.config["PASS"] = True
+            self.task.run()
+            claim.assert_called_once_with()
+            self.assertTrue(self.task.is_completed())
+            self.assertFalse(self.task.is_done("harvest"))
+            self.task.config["收取邮箱"] = True
+            self.assertFalse(self.task.is_completed())
+            self.task.run()
+            self.task.run()
+            self.assertTrue(self.task.is_completed())
+            self.task.config["PASS"] = False
+            self.task.config["收取邮箱"] = False
+            self.assertFalse(self.task.is_completed())
+            self.task.config["收取邮箱"] = True
+            self.assertTrue(self.task.is_completed())
+            self.task.run()
+            friend.assert_not_called()
+            mailbox.assert_called_once_with()
+            claim.assert_called_once_with()
 
     def test_combined_step_skips_claim_when_modal_not_opened(self):
         with patch.object(self.task, "_pass_multi", return_value=True), \

@@ -23,9 +23,9 @@ class DailyTask(NikkeBaseTask):  # 定义清日常总编排的父任务类。
     DAILY_SETTINGS_BUTTON_KEY = "点击前往日常任务设置"  # 任务列表卡片里跳转日常设置 tab 的按钮配置键。
 
     _MISSION_TABS = (  # 任务弹窗可切换的 tab：副标题关键字（OCR 部分匹配，忽略大小写）+ 徽章红点区域（coco 区域特征名），顺序即检查优先级。
-        (re.compile(r"WEEKLY\s*MISSION", re.IGNORECASE), "box_mission_weekly_badge"),  # 周任务 tab。
-        (re.compile(r"MAIN\s*MISSION", re.IGNORECASE), "box_mission_msq_badge"),  # 主线任务 tab。
-        (re.compile(r"CHALLENGE", re.IGNORECASE), "box_mission_achievement_badge"),  # 成就（挑战）tab。
+        (re.compile(r"WEEKLY\s*MISSION", re.IGNORECASE), "box_mission_weekly_badge", "每周任务奖励"),  # 周任务 tab。
+        (re.compile(r"MAIN\s*MISSION", re.IGNORECASE), "box_mission_msq_badge", "主线任务奖励"),  # 主线任务 tab。
+        (re.compile(r"CHALLENGE", re.IGNORECASE), "box_mission_achievement_badge", "成就奖励"),  # 成就（挑战）tab。
     )
     _CLAIM_MAX_CLICKS = 20  # 单个 tab 领取点击次数上限：点击未生效时防止死循环。
     _RED_DOT_TEMPLATE = 'assets/template/common/badge.png'  # 通知红点模板：模板匹配优先命中角标红点，减少徽章图标被颜色兜底误判为红点。
@@ -123,16 +123,21 @@ class DailyTask(NikkeBaseTask):  # 定义清日常总编排的父任务类。
         claim_box = self.get_box_by_name("box_mission_claim")  # 领取按钮区域（box_ 前缀纯坐标区域，已按当前分辨率缩放）。
         self._claim_current_tab(claim_box)  # 打开弹窗默认停留的 tab 先领到变灰。
         visited = set()  # 已切换过的徽章区域名：红点未及时消失时防止反复切换，保证收尾必然终止。
-        while self._switch_to_tab_with_red_dot(visited):  # 还有带红点的未访问 tab 就切换过去。
+        while label := self._switch_to_tab_with_red_dot(visited):  # 还有带红点的未访问 tab 就切换过去。
             self.dismiss_all_popups(wait_for_popup=False, time_out=5)  # 切 tab 本身不弹遮罩，仅在必要时快速清理残留弹窗。
-            self._claim_current_tab(claim_box)  # 领取刚切换到的 tab，领到变灰。
+            self._claim_current_tab(claim_box, label)
 
-    def _claim_current_tab(self, claim_box):  # 领取当前 tab 全部可领奖励：确认按钮稳定可领就点，直到确认领完。
-        for _ in range(self._CLAIM_MAX_CLICKS):  # 次数上限保护：点击未生效时不再无限循环。
-            if not self._claim_ready(claim_box):  # 清掉残留遮罩后按钮仍不可领 = 本 tab 已领完。
-                return  # 本 tab 领取完成。
-            self.click_box(claim_box, after_sleep=1)  # 点击领取按钮。
-        self.log_warning("任务领取点击达到上限，停止本轮领取。")  # 上限耗尽仍未收敛，记录异常。
+    def _claim_current_tab(self, claim_box, label="每日任务奖励"):
+        # 达到点击上限后只复核一次，区分恰好领完和重复点击未生效。
+        for clicks in range(self._CLAIM_MAX_CLICKS + 1):
+            if not self._claim_ready(claim_box):
+                self._resolve_issue(label)
+                return
+            if clicks == self._CLAIM_MAX_CLICKS:
+                self.log_warning(f"{label}点击达到上限，仍显示可领。")
+                self._report_result(label, "待核实")
+                return
+            self.click_box(claim_box, after_sleep=1)
 
     def _claim_ready(self, claim_box, time_out=5, settle_time=1.5):  # 领取就绪判据：每轮先清一次遮罩，再要求按钮连续可领。
         """按钮「可领」的稳定判据，返回是否仍有可领奖励。
@@ -148,20 +153,21 @@ class DailyTask(NikkeBaseTask):  # 定义清日常总编排的父任务类。
             pre_action=lambda: self.dismiss_all_popups(wait_for_popup=False, time_out=1),  # 每轮先清遮罩（非必现，没弹不报错）。
             raise_if_not_found=False))  # 超时返回 False，由调用方按「已领完」处理。
 
-    def _switch_to_tab_with_red_dot(self, visited):  # 在三个徽章区域找红点，命中则点击切换并确认副标题，返回是否发生了切换。
-        for keyword, badge in self._MISSION_TABS:  # 依次检查三个 tab 的徽章红点。
-            if badge in visited:  # 已访问过的 tab 不再进入，防止红点残留导致反复切换。
+    def _switch_to_tab_with_red_dot(self, visited):
+        for keyword, badge, label in self._MISSION_TABS:
+            if badge in visited:
                 continue
-            red_dot = self.find_red_dot(badge, template_path=self._RED_DOT_TEMPLATE)  # 在徽章区域检测通知红点（模板匹配优先，减少徽章图标被颜色兜底误判）。
-            if red_dot is None:  # 无红点说明该 tab 无待领内容。
+            red_dot = self.find_red_dot(badge, template_path=self._RED_DOT_TEMPLATE)
+            if red_dot is None:
                 continue
-            self.click_box(red_dot, after_sleep=1)  # 点击红点所在徽章，切换到对应 tab。
-            visited.add(badge)  # 记录该 tab 已访问。
-            if not self.wait_ocr(match=keyword, box=self.get_box_by_name("box_mission_subtitle"), time_out=5, raise_if_not_found=False):  # 确认副标题已切到目标 tab。
-                self.log_warning(f"切换 {badge} 后副标题未确认，跳过该 tab。")  # 点击未生效（红点误报等）时记录并继续，避免中断整个收尾流程。
-                continue  # 跳到下一个徽章，不因单个 tab 切换失败中止领取。
-            return True  # 已切换到新 tab 并确认副标题。
-        return False  # 三个徽章均无未访问的红点，领取收尾完成。
+            self.click_box(red_dot, after_sleep=1)
+            visited.add(badge)
+            subtitle = self.get_box_by_name("box_mission_subtitle")
+            if self.wait_ocr(match=keyword, box=subtitle, time_out=5, raise_if_not_found=False):
+                return label
+            self.log_warning(f"切换到{label}后副标题未确认，跳过该页。")
+            self._report_result(label, "待核实")
+        return None
 
     def run(self):  # 父任务执行入口，按顺序编排子流程。
         self.log_info("日常开始。")
