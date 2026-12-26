@@ -2,9 +2,11 @@ import os
 import sys
 
 from src.patches import apply_all  # 受控补丁唯一入口
-from src.win_input import SyntheticTouch  # 合成触控指针交互后端（WM_POINTER 路径）
+from src.patches.template_memory import compact_region
 
 apply_all()  # 启动器/运行时/任务列表等补丁，必须在 ok.OK(config) 构造前应用
+
+from src.win_input import SyntheticTouch  # noqa: E402  需在 NumPy 线程设置生效后导入 ok.device
 
 VERSION_FILE = 'version.txt'
 
@@ -99,6 +101,7 @@ config = {
     'screenshots_folder': "screenshots", #截图存放目录, 每次重新启动会清空目录
     'gui_title': 'ok-nikke',  #窗口名
     'template_matching': { # 可选, 如使用OpenCV的模板匹配
+        'feature_processor': compact_region,
         'coco_feature_json': os.path.join('assets', 'coco_annotations.json'), #coco格式标记, 需要png图片, 在debug模式运行后, 会对进行切图仅保留被标记部分以减少图片大小
         'default_horizontal_variance': 0.002, #默认x偏移, 查找不传box的时候, 会根据coco坐标, match偏移box内的
         'default_vertical_variance': 0.002, #默认y偏移

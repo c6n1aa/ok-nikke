@@ -9,6 +9,14 @@
 
 ## 各补丁说明
 
+### numpy_threads.py
+
+在加载 OpenCV、交互后端和其他补丁前初始化 NumPy，默认让 OpenBLAS 使用单线程，降低 Windows 进程的私有提交量。已有线程环境配置或 NumPy 已加载时跳过。临时变量在导入结束后移除，OCR 推理会话仍由 `ocr_threads.py` 单独配置。
+
+### template_memory.py
+
+包装 `ok.feature.FeatureSet.load_json`，只在读取本项目的 `assets/coco_annotations.json` 时按文件名和原图尺寸归并内存中的标注引用。保留原始图像表和磁盘文件。框架仍按需加载，切换分辨率时由框架重建裁片。通过 `template_matching.feature_processor` 把纯白定位框改为单像素的只读广播视图，保留尺寸、像素和坐标。其他特征保持原数组。
+
 ### basic_options.py
 
 包装 `ok.util.GlobalConfig.create_basic_options`：把与本项目无关的选项（`Mute Game while in Background`/`Auto Resize Game Window`/`Kill Launcher After Start`/`Launch with DX11`）在 `config_type` 上标记 `hidden` 隐藏（保留配置键与默认值，框架 `ConfigContentMixin` 跳过渲染）；调高 `Trigger Interval` 默认值，并把启动器路径配置行（「启动器路径」）注入「基础设置」顶部；文件选择框默认打开桌面目录由 `_patch_file_selector_initial_directory` 支持（`initial_directory: 'desktop'`）。正式版（`config['debug']` 为 `False`）额外隐藏 `Enable MCP Server`，MCP 开发入口仍可用 `.\.venv\Scripts\python.exe -m ok mcp` 或 `--mcp`。不要直接改 `ok.util.GlobalConfig`。
