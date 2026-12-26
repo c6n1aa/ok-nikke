@@ -35,7 +35,11 @@
 
 ### ocr_threads.py
 
+首次创建 OCR 引擎时，导入 ONNX Runtime 后立即调用 `disable_telemetry_events()`，早于模型加载和推理会话创建。OpenVINO 的遥测补丁由 `runtime.py` 单独处理。
+
 包装 `TaskExecutor._create_ocr_lib`，在引擎创建前把 `onnxruntime.InferenceSession` 包一层，给会话设置 `intra_op_num_threads=4`、`inter_op_num_threads=1`、`session.intra_op.allow_spinning=0`。onnxruntime 默认按物理核数开 intra-op 线程池（det / rec 各一个）且默认开启自旋等待，实测 729×1440 区域单次 OCR：CPU 时间 2038ms、瞬时占用约 1000% → 738ms、约 320%，单次墙钟 200ms → 228ms。挂在 `_create_ocr_lib` 上是因为：onnxruntime 只在首次建引擎时导入（默认初始化在 `DefaultOCRInit` 线程），且缓存命中分支 `InferenceSession(cache_path, providers=...)` 不传 `sess_options`，包这个入口才能覆盖两个分支。直接调 `ONNXPaddleOcr(...)` 的脚本不受影响。
+
+检测和识别会话通过 `session.use_env_allocators` 共享 ONNX Runtime 的 CPU 内存池。共享分配器只注册一次，注册失败时保留默认的独立内存池。仍在后台预热，沿用框架的引擎锁和失败重试。
 
 ### runtime.py
 

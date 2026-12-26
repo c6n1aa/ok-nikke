@@ -1,4 +1,4 @@
-"""OCR 线程配置补丁：把 onnxruntime 会话固定为 4 线程、关闭线程自旋。
+"""OCR 初始化时关闭 ONNX Runtime 遥测，将会话固定为 4 线程并关闭线程自旋。
 
 onnxruntime 默认按物理核数开 intra-op 线程池（det / rec 各一个）且默认开启自旋等待。
 """
@@ -14,13 +14,27 @@ _ALLOW_SPINNING = '0'  # 关闭线程自旋
 _patched = False  # 包装只做一次
 
 
+def _register_cpu_arena(runtime):
+    """检测和识别按顺序运行，共用一份 CPU 内存池。"""
+    try:
+        info = runtime.OrtMemoryInfo('Cpu', runtime.OrtAllocatorType.ORT_ARENA_ALLOCATOR,
+                                     0, runtime.OrtMemType.DEFAULT)
+        runtime.create_and_register_allocator(info, runtime.OrtArenaCfg({}))
+    except Exception as exc:
+        logger.warning(f'cannot register shared ONNX CPU allocator: {exc}')
+        return False
+    return True
+
+
 def _patch_inference_session():
-    """包装 onnxruntime.InferenceSession，给每个会话注入线程与自旋配置。"""
+    """首次创建 OCR 引擎前关闭遥测，并为推理会话设置线程参数。"""
     global _patched
     if _patched:
         return
     import onnxruntime
 
+    onnxruntime.disable_telemetry_events()
+    shared_arena = _register_cpu_arena(onnxruntime)
     original_inference_session = onnxruntime.InferenceSession
 
     class CappedInferenceSession:  # 代理真实会话，其余属性透传。
@@ -29,6 +43,8 @@ def _patch_inference_session():
             options.intra_op_num_threads = _INTRA_OP_THREADS
             options.inter_op_num_threads = _INTER_OP_THREADS
             options.add_session_config_entry('session.intra_op.allow_spinning', _ALLOW_SPINNING)
+            if shared_arena:
+                options.add_session_config_entry('session.use_env_allocators', '1')
             self._session = original_inference_session(
                 path_or_bytes, sess_options=options, providers=providers, **kwargs)
 
