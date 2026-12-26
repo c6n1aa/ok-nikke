@@ -16,7 +16,7 @@
 
 ## 运行目标
 
-本项目**只启用 Windows 原生目标**（《胜利女神：NIKKE》Windows 客户端）。`adb`（模拟器/Android）与 `browser` 目标在 `src/config.py` 中以注释形式保留，未启用：启用浏览器目标需要额外安装 `playwright`，且依赖要重新从 `pyproject.toml` 锁定。
+本项目**只启用 Windows 原生目标**（《胜利女神：NIKKE》Windows 客户端）。`src/config.py` 保留了 `adb`（模拟器/Android）和 `browser` 的配置示例。当前安装包不含 ADB 依赖。若自行启用其他目标，需在 `pyproject.toml` 中为 `ok-script` 加回 `adb` 扩展或为浏览器添加 `playwright`，再重新锁定和导出依赖。
 
 `windows` 部分：
 

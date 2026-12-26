@@ -96,6 +96,9 @@ GPL-3.0 / 商业双授权，其强 copyleft 性质沿依赖链传递至本项目
 | pynput | LGPL-3.0 |
 | PySideSix-Frameless-Window | LGPL-3.0 |
 
+新安装的 Windows 便携包不再包含 adbutils、deprecation、retry2 和 decorator。
+旧版本升级后可能保留这四项，因此保留上表中的声明。
+
 完整组件清单与锁定版本以 pyproject.toml、uv.lock 和 requirements.txt 为准；各组件的
 许可全文见其分发包内的许可证文件。
 
