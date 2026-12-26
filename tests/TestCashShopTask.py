@@ -91,10 +91,13 @@ class TestCashShopTask(_DebugOffTestCase):
         self.task.mark_done("cash_shop_daily", "day")
         self.task.mark_done("cash_shop_weekly", "week")
         self.task.mark_done("cash_shop_monthly", "month")
-        with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", side_effect=[True, False]), \
+        with self.task._collect_issues() as issues, patch.object(self.task, "is_screen", side_effect=[True, False]), \
+                patch.object(self.task, "ensure_screen", return_value=False) as lobby, \
                 patch.object(self.task, "_combined_step", side_effect=AssertionError("不应执行领取流程")):
             self.task.run()
+            lobby.assert_not_called()
             self.task.run()
+            lobby.assert_called_once_with("lobby", raise_on_fail=False)
         self.assertEqual({}, issues)
         self.assertTrue(self.task.is_completed())
 

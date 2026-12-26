@@ -193,14 +193,15 @@ class CashShopTask(NikkeBaseTask):  # 付费商店免费礼包领取任务，继
         self._pack_issues.clear()
         self._submitted_packs.clear()
         self.log_info("付费商店任务开始。")  # 记录任务开始。
-        if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
-            if self._has_pending_packs():
-                self._report_result("付费商店", "执行失败")
-                self.log_error("未能进入游戏大厅，中止付费商店任务。")
-            return  # 结束本次执行。
-        if not self._has_pending_packs():  # 全部免费礼包本周期已完成。
-            self.log_info("付费商店免费礼包均已完成，跳过。")  # 记录跳过。
-            return  # 结束本次执行。
+        if not self._has_pending_packs():
+            self.log_info("付费商店免费礼包均已完成，跳过。")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
+        if not self.ensure_screen("lobby", raise_on_fail=False):
+            self._report_result("付费商店", "执行失败")
+            self.log_error("未能进入游戏大厅，中止付费商店任务。")
+            return
         success = self.try_step(self._combined_step, name="付费商店", raise_on_fail=False)
         for label, result in self._pack_issues.items():
             self._report_result(label, result)

@@ -269,7 +269,7 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
     # 搜索区取 coco 标注 box_shop_item_area（源 2560x1440，运行时由 FeatureSet 缩放到当前分辨率）。
     _RECYCLING_CARD_W = 206  # 卡片宽（源，Canny 标定中位数）。
     _RECYCLING_CARD_H = 316  # 卡片高（源，Canny 标定中位数）。
-    _RECYCLING_SCROLLS = 2  # 买完当前页后固定下滑次数（覆盖三行含活动复制版）。
+    _RECYCLING_SCROLLS = 2  # 最多下滑次数，覆盖三行含活动复制版。
 
     # 废铁商品图标模板：商品名 -> (模板路径, 图标在卡内偏移 x 比例, 图标在卡内偏移 y 比例)。
     # 偏移为模板匹配点（图标左上角）相对卡片左上角的比例；首商品已校正 0.294/0.242，
@@ -333,19 +333,22 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
         y2 = int(search.y + search.height * 0.25)  # 终点（偏上），上滑露出下方内容。
         self.swipe(x, y1, x, y2, duration=0.4, after_sleep=1.0)  # 手势下滑，after_sleep 等动画停稳。
 
-    def _do_recycling_shop(self):  # 废铁商店：布局无关身份扫描，买完当前页 + 固定下滑两次。
-        search = self.get_box_by_name("box_shop_item_area")  # 取 coco 标注的废铁商品区（已按当前分辨率缩放）。
-        bone_items = [i for i in self.config.get("废铁骨架优先购买列", []) if i]  # 骨架商品列表（去空）。
-        core_items = [i for i in self.config.get("破碎核心货币购买列", []) if i]  # 核心商品列表（去空）。
-        all_items = bone_items + core_items  # 合并两轮扫描的商品名。
-        bone_done = False  # 骨架货币是否耗尽（耗尽则跳过后续骨架商品）。
-        core_done = False  # 核心货币是否耗尽。
-        for scroll in range(self._RECYCLING_SCROLLS + 1):  # 当前页 + 固定下滑两次，共 3 个屏状态。
+    def _do_recycling_shop(self):
+        def configured(key):
+            return [i for i in dict.fromkeys(self.config.get(key, [])) if i in self._RECYCLING_ICON_TEMPLATES]
+
+        bone_items = configured("废铁骨架优先购买列")
+        core_items = [i for i in configured("破碎核心货币购买列") if i not in bone_items]
+        if not bone_items and not core_items:
+            return
+        search = self.get_box_by_name("box_shop_item_area")
+        bone_done = not bone_items
+        core_done = not core_items
+        for scroll in range(self._RECYCLING_SCROLLS + 1):
             # 阶段 1：先全屏扫描收集本屏所有购买目标（先扫后买，避开点第一张弹窗遮第二张）。
             targets = []  # 本屏待购买 (卡片框, 是否骨架) 列表。
-            for item in all_items:
-                if item not in self._RECYCLING_ICON_TEMPLATES:  # 未配置模板的商品跳过（不应发生）。
-                    continue
+            # 骨架模板优先占格，耗尽后仍须排除同格误匹配的核心商品。
+            for item in bone_items + ([] if core_done else core_items):
                 tpl_path, off_x, off_y = self._RECYCLING_ICON_TEMPLATES[item]  # 取模板路径与卡内偏移。
                 hits = self._find_all_scaled_template(item, tpl_path, box=search, threshold=0.8)  # 多命中（含活动复制版）。
                 for hit in hits:
@@ -373,8 +376,8 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
                         bone_done = True
                     else:  # 核心货币耗尽。
                         core_done = True
-                    continue  # 该货币商品跳过，继续扫另一货币商品。
-                # 购买成功（遮罩弹窗已在 _buy_cell 内清理）。
+                    if bone_done and core_done:
+                        return
             if scroll < self._RECYCLING_SCROLLS:  # 非最后一屏则下滑。
                 self._recycling_scroll_down(search)  # 手势下滑一步露出下方行。
 
@@ -437,15 +440,16 @@ class ShopTask(NikkeBaseTask):  # 商店自动兑换任务，继承项目基类�
 
     def run(self):  # 任务执行入口，一次进店连续处理开启的商店。
         self.log_info("商店任务开始。")  # 记录任务开始。
-        if not self.ensure_screen("lobby", raise_on_fail=False):  # 启动后就位游戏大厅（幂等闸门：含冷启动引导与弹窗清理），失败则中止。
-            if self._pending_shops():
-                self._report_result("商店", "执行失败")
-            self.log_error("未能进入游戏大厅，中止商店任务。")  # 记录失败原因。
-            return  # 结束本次执行。
         pending = self._pending_shops()
-        if not pending:  # 没有开启且未完成的商店。
-            self.log_info("开启的商店均已完成，跳过。")  # 记录跳过。
-            return  # 结束本次执行。
+        if not pending:
+            self.log_info("商店无待办，跳过。")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
+        if not self.ensure_screen("lobby", raise_on_fail=False):
+            self._report_result("商店", "执行失败")
+            self.log_error("未能进入游戏大厅，中止商店任务。")
+            return
         self._purchase_pending = False
         success = self.try_step(lambda: self._combined_shop_step(pending), name="商店", raise_on_fail=False)  # 合并子流程：进店→连续切换→统一退出，失败不中断。
         if not self._purchase_pending:

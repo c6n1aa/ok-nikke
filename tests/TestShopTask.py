@@ -43,6 +43,18 @@ class TestShopTask(TaskTestCase):
         self.assertFalse(self.task.default_config["竞技场商店"])
         self.assertFalse(self.task.default_config["废铁商店"])
 
+    def test_completed_shops_only_restore_lobby_if_needed(self):
+        with self.task._collect_issues() as issues, patch.object(self.task, "is_done", return_value=True), \
+                patch.object(self.task, "is_screen", side_effect=[True, False]), \
+                patch.object(self.task, "ensure_screen", return_value=False) as lobby, \
+                patch.object(self.task, "_enter_general_shop") as enter:
+            self.task.run()
+            lobby.assert_not_called()
+            self.task.run()
+        lobby.assert_called_once_with("lobby", raise_on_fail=False)
+        enter.assert_not_called()
+        self.assertEqual({}, issues)
+
     def test_lobby_failure_reported_to_daily(self):
         with self.task._collect_issues() as issues, \
                 patch.object(self.task, "ensure_screen", return_value=False) as lobby, \
@@ -245,6 +257,40 @@ class TestShopTask(TaskTestCase):
         self.assertEqual("shop_buy_close", close_call.args[0])  # 关闭购买弹窗才算结束。
         self.assertEqual(self.task.get_box_by_name("box_shop_buy_close"), close_call.kwargs["box"])  # 关闭按钮限定在标注区域。
         self.assertEqual(3, close_call.kwargs["time_out"])  # 关闭按钮等待超时。
+
+    def _replay_recycling(self, bones, cores, offers, results):
+        self.task.config["废铁骨架优先购买列"] = bones
+        self.task.config["破碎核心货币购买列"] = cores
+        search = Box(0, 0, 500, 500)
+        with (
+            patch.object(self.task, "get_box_by_name", return_value=search),
+            patch.object(self.task, "_recycling_scroll_down") as scroll,
+            patch.object(self.task, "_find_all_scaled_template",
+                         side_effect=lambda item, *a, **kw: offers.get((scroll.call_count, item), [])) as match,
+            patch.object(self.task, "_recycling_card_box_from_hit", side_effect=lambda hit, *a: hit),
+            patch.object(self.task, "_is_sold_out", return_value=False),
+            patch.object(self.task, "_buy_cell", side_effect=results) as buy,
+        ):
+            self.task._do_recycling_shop()
+        return scroll.call_count, match.call_count, [c.kwargs["box"] for c in buy.call_args_list]
+
+    def test_recycling_stops_when_no_currency_remains(self):
+        bone, core = "优秀团队合作宝箱", "珠宝"
+        a, b = Box(10, 10, 100, 120), Box(200, 10, 100, 120)
+        offers = {(0, bone): [a], (0, core): [b, b]}
+        self.assertEqual((0, 0, []), self._replay_recycling([""], [], offers, []))
+        self.assertEqual((0, 1, [b]), self._replay_recycling([], [core, core], offers, [False]))
+        self.assertEqual((0, 2, [a, b]), self._replay_recycling([bone], [core], offers, [False, False]))
+
+    def test_recycling_other_currency_can_reach_final_page(self):
+        bone, core = "优秀团队合作宝箱", "珠宝"
+        a, b = Box(10, 10, 100, 120), Box(200, 10, 100, 120)
+        offers = {(0, core): [b], (2, bone): [a]}
+        self.assertEqual((2, 4, [b, a]), self._replay_recycling([bone], [core], offers, [False, True]))
+
+        # 同格重叠命中不能在骨架耗尽后改按核心商品购买。
+        offers = {(0, bone): [a], (2, bone): [a], (2, core): [a, b, b]}
+        self.assertEqual((2, 6, [a, b]), self._replay_recycling([bone], [core], offers, [False, True]))
 
     def test_buy_cell_returns_true_when_no_currency_absent(self):
         self.enterContext(patch.object(self.task, "_wait_outcome", return_value="reward"))
