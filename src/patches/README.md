@@ -41,6 +41,12 @@
 
 检测和识别会话通过 `session.use_env_allocators` 共享 ONNX Runtime 的 CPU 内存池。共享分配器只注册一次，注册失败时保留默认的独立内存池。仍在后台预热，沿用框架的引擎锁和失败重试。
 
+### ocr_idle.py
+
+检测和识别会话共用一个 `IdleArena`，只记录推理活动和空闲计时。整组任务结束且执行器连续空闲 60 秒后，用已有检测会话运行一次 32 × 32 全零输入，请求 ONNX Runtime 归还 CPU 内存池的闲置块。保留两个模型，每段空闲期最多执行一次。没有推理活动、分配器注册失败、后端或模型输入不兼容时跳过。
+
+复用 `ok-script 2.0.22` 的 `TaskExecutor.next_trigger_delay()`，在执行器已找不到待运行任务时计算剩余等待时间，不创建线程或定时器。暂停、排队、独占、调试作业和新推理会打断计时。收缩前复查任务状态和唤醒序号，与其他线程的推理互斥。升级框架时需核对执行器的空闲分支、唤醒序号和模型会话接口，并运行 `TestOcrIdle` 和 `TestOcrIdleIntegration`。
+
 ### runtime.py
 
 OpenVINO 遥测兜底（未装时跳过）；在 `HwndWindow.visible_monitors` 上注册焦点守卫：一次性任务运行期间游戏窗口失焦即暂停执行器（弹托盘通知），切回前台自动恢复（先经 `reset_scene` 丢弃暂停前的旧帧）。仅当交互方式依赖窗口前台（`SyntheticTouch`/`Pynput`/`PyDirect`/`ForegroundPostMessage`）时暂停，`PostMessage`/`Genshin` 可后台点击、不暂停，否则会抵消其后台运行能力。包装 `DeviceManager.set_interaction`：运行中切换交互方式后按新方式重判，若正被失焦暂停则解除（暂停态下不再取帧，没有回调能唤醒）。`interaction_requires_foreground()` 还被任务基类 `bring_game_to_front` 与启动控制器（`NikkeStartController._bring_game_window_to_front`）复用：可后台点击的交互方式下不抢占游戏窗口前台。后台 `TriggerTask` 不受影响；运行期间不会主动抢占前台。包装 `TaskExecutor.destroy` 并把 join 挂进 `atexit`/`threading._register_atexit`：等后台 `DefaultOCRInit` 线程（懒初始化 OCR、导入推理后端）收尾，否则进程退出得比它快时（跑得快的测试文件、启动后立刻退出的 GUI）主线程会卡在解释器终结阶段的全局 import 锁上，进程永不退出。只挂 `destroy` 不够——它跑在 TaskExecutor 线程上，主线程不等它，必须在主线程的退出阶段等。

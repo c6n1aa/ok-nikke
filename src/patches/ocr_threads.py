@@ -5,6 +5,8 @@ onnxruntime 默认按物理核数开 intra-op 线程池（det / rec 各一个）
 
 from ok import Logger
 
+from src.patches.ocr_idle import IdleArena
+
 logger = Logger.get_logger(__name__)
 
 _INTRA_OP_THREADS = 4  # onnxruntime 默认等于物理核数
@@ -35,9 +37,12 @@ def _patch_inference_session():
 
     onnxruntime.disable_telemetry_events()
     shared_arena = _register_cpu_arena(onnxruntime)
+    arena = IdleArena() if shared_arena else None
     original_inference_session = onnxruntime.InferenceSession
 
     class CappedInferenceSession:  # 代理真实会话，其余属性透传。
+        _nikke_arena = arena
+
         def __init__(self, path_or_bytes, sess_options=None, providers=None, **kwargs):
             options = sess_options if sess_options is not None else onnxruntime.SessionOptions()
             options.intra_op_num_threads = _INTRA_OP_THREADS
@@ -47,6 +52,8 @@ def _patch_inference_session():
                 options.add_session_config_entry('session.use_env_allocators', '1')
             self._session = original_inference_session(
                 path_or_bytes, sess_options=options, providers=providers, **kwargs)
+            if arena is not None:
+                self.run = arena.track(self._session.run)
 
         def __getattr__(self, name):
             return getattr(self._session, name)

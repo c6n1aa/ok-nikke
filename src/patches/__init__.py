@@ -14,6 +14,7 @@ def apply_all():
         basic_options,
         language,
         notification_tab,
+        ocr_idle,
         ocr_threads,
         runtime,
         start_controller,
@@ -28,6 +29,7 @@ def apply_all():
     notification_tab.apply()  # 通知配置并入「软件设置」页，去掉独立的通知 tab
     runtime.apply()         # 运行时补丁：遥测兜底 + 任务执行期间失焦自动暂停、回前台恢复
     ocr_threads.apply()     # OCR 线程：onnxruntime 会话固定 4 线程、关自旋
+    ocr_idle.apply()        # 整组任务空闲 60 秒后归还共享 CPU 内存池中的闲置块
     start_controller.apply()  # 替换 StartController 为启动器自动化版本
     start_tab.apply()       # 截图方式 tab：正式版保留「Debug」排障卡片，隐藏调试悬浮窗开关
     startup_splash.apply()  # 启动画面：主窗口构建期间显示进度，避免双击后长时间无反馈
