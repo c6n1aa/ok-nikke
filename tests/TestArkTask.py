@@ -2213,7 +2213,7 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
         """快照不可用（无缓存/不新鲜）：交回实机判定，不因日历跳过。"""
         for snapshot in (None, event_calendar.CalendarSnapshot(fetched_at=0, events=(), status={})):
             with patch.object(event_calendar, "load_snapshot", return_value=snapshot):
-                self.assertFalse(self.task._arena_cheer_closed_by_calendar())
+                self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.UNKNOWN)
 
     def test_closed_by_calendar_when_no_betting_entry(self):
         """新鲜缓存里没有应援条目：官方已下架/赛季结束，视为不在应援期。"""
@@ -2221,7 +2221,7 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
             {'type': 'ArenaChampionSeason', 'start_time': '100', 'end_time': '200'},
             {'type': 'ArenaChampionBattle64', 'start_time': '100', 'end_time': '200'}]})  # 只有赛季总窗口与对战段。
         with patch.object(event_calendar, "load_snapshot", return_value=snapshot):
-            self.assertTrue(self.task._arena_cheer_closed_by_calendar())
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.CLOSED)
 
     def test_closed_by_calendar_matches_any_betting_window(self):
         """6 段应援窗口按前缀一次取全：落在任一段内执行，段外跳过。"""
@@ -2230,11 +2230,11 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
             {'type': 'ArenaChampionBetting64', 'start_time': str(now - 200), 'end_time': str(now - 100)},
             {'type': 'ArenaChampionBetting32', 'start_time': str(now - 10), 'end_time': str(now + 100)}]})
         with patch.object(event_calendar, "load_snapshot", return_value=snapshot):
-            self.assertFalse(self.task._arena_cheer_closed_by_calendar())  # 处于第二段应援窗口内。
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.OPEN)  # 处于第二段应援窗口内。
         outside = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status={'arena': [
             {'type': 'ArenaChampionBetting64', 'start_time': str(now - 200), 'end_time': str(now - 100)}]})
         with patch.object(event_calendar, "load_snapshot", return_value=outside):
-            self.assertTrue(self.task._arena_cheer_closed_by_calendar())  # 两段之间的对战间隙。
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.CLOSED)  # 两段之间的对战间隙。
 
     def test_closed_by_calendar_uses_stale_same_day_snapshot(self):
         """30 分钟 TTL 已过但仍是当日快照：固定应援日程依然有效，不在窗口内必须跳过。"""
@@ -2243,12 +2243,12 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
             {'type': 'ArenaChampionBetting16', 'start_time': str(now - 7200), 'end_time': str(now - 3600)}]})
         with patch.object(event_calendar, 'day_reset_time', return_value=now - 86400), \
                 patch.object(event_calendar, "load_snapshot", return_value=outside):
-            self.assertTrue(self.task._arena_cheer_closed_by_calendar())  # 当日过期快照 + 窗口已结束 → 跳过。
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.CLOSED)  # 当日过期快照 + 窗口已结束 → 跳过。
         inside = event_calendar.CalendarSnapshot(fetched_at=now - 3600, events=(), status={'arena': [
             {'type': 'ArenaChampionBetting8', 'start_time': str(now - 10), 'end_time': str(now + 100)}]})
         with patch.object(event_calendar, 'day_reset_time', return_value=now - 86400), \
                 patch.object(event_calendar, "load_snapshot", return_value=inside):
-            self.assertFalse(self.task._arena_cheer_closed_by_calendar())  # 当日过期快照 + 在窗口内 → 执行。
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.OPEN)  # 当日过期快照 + 在窗口内 → 执行。
 
     def test_closed_by_calendar_falls_back_on_previous_day_snapshot(self):
         """跨过每日刷新的隔日快照不再可信，交回实机判定。"""
@@ -2257,14 +2257,35 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
             {'type': 'ArenaChampionBetting8', 'start_time': str(now - 10), 'end_time': str(now + 100)}]})
         with patch.object(event_calendar, 'day_reset_time', return_value=now - 3600), \
                 patch.object(event_calendar, "load_snapshot", return_value=snapshot):
-            self.assertFalse(self.task._arena_cheer_closed_by_calendar())  # 无当日快照：按实机状态判断。
+            self.assertEqual(self.task._cheer_window(), event_calendar.WindowState.UNKNOWN)  # 无当日快照：按实机状态判断。
 
-    def test_flow_skips_navigation_when_closed(self):
-        """非应援期分支：不进入任何界面，直接收尾（由调用方统一标记完成）。"""
-        with patch.object(self.task, "_arena_cheer_closed_by_calendar", return_value=True), \
-                patch.object(self.task, "_nav_to_arena", side_effect=AssertionError("不在应援期不应进入竞技场")), \
-                patch.object(self.task, "transition", side_effect=AssertionError("不在应援期不应切界面")):
-            self.task._do_champion_arena_cheer_flow()
+    def test_closed_cheer_finishes_without_entering_ark(self):
+        with patch.object(self.task, "_cheer_window", return_value=event_calendar.WindowState.CLOSED), \
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "try_step", side_effect=AssertionError("应援期外不应导航")):
+            self.task.run()
+        self.assertTrue(self.task.is_completed())
+
+    def test_later_cheer_is_rechecked_after_the_gap_and_not_repeated(self):
+        day = datetime.datetime(2026, 12, 26, 9, tzinfo=game_time.GAME_TZ)
+        now = int(day.timestamp())
+        periods = [{'type': 'ArenaChampionBetting8', 'start_time': now + 7200, 'end_time': now + 18000},
+                   {'type': 'ArenaChampionBetting16', 'start_time': now - 7200, 'end_time': now - 3600}]
+        snapshot = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status={'arena': periods})
+        with patch.object(event_calendar, "load_snapshot", return_value=snapshot), \
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "_nav_to_ark") as nav, \
+                patch.object(self.task, "_do_champion_arena_cheer_flow") as flow, \
+                self.task._collect_issues() as issues:
+            for hours, expected in ((0, False), (3, True), (4, True)):
+                instant = day + datetime.timedelta(hours=hours)
+                with patch.object(time, "time", return_value=instant.timestamp()), \
+                        patch.object(self.task, "_now_game", return_value=instant):
+                    self.task.run()
+                    self.assertEqual(self.task.is_completed(), expected)
+                    self.assertEqual(flow.call_count, int(expected))
+                    self.assertEqual(nav.call_count, int(expected))
+        self.assertFalse(issues)
 
     def _cheer_flow_mocks(self, red_dominant):
         """构造应援流程的公共补丁栈与 mock（返回上下文管理器与关键 mock 字典）。"""
@@ -2283,11 +2304,35 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
             'bar': stack.enter_context(patch.object(self.task, "_champion_bar_red_dominant", return_value=red_dominant)),
         }
         stack.enter_context(patch.object(self.task, "_cheer_side_selected", return_value=False))  # 默认未应援过（两侧按钮都未选择）。
-        stack.enter_context(patch.object(self.task, "_arena_cheer_closed_by_calendar", return_value=False))
         stack.enter_context(patch.object(self.task, "_nav_to_arena"))
         stack.enter_context(patch.object(self.task, "_cheer_button_present", return_value=True))  # 默认入口界面有应援按钮。
         stack.enter_context(patch.object(event_calendar, "load_snapshot", return_value=None))  # 段号未知，入口按默认顺序。
         return stack, mocks
+
+    def test_cheer_missing_both_choices_is_unknown(self):
+        with patch.object(self.task, "find_one", return_value=None), self.assertRaises(WaitFailedException):
+            self.task._cheer_side_selected()
+
+    def test_cheer_confirmation_requires_page_and_closed_dialog(self):
+        for screen, dialog, expected in (("carena_promotion", False, True), ("carena_champion", False, True),
+                                         ("carena_champion", True, False), ("lobby", False, False)):
+            with self.subTest(screen=screen, dialog=dialog), \
+                    patch.object(self.task, "_cheer_dialog_open", return_value=dialog), \
+                    patch.object(self.task, "is_screen", side_effect=lambda target, expected_screen=screen: target == expected_screen):
+                self.assertIs(expected, self.task._cheer_submitted())
+
+    def test_cheer_result_unknown_recovers_without_submitting_again(self):
+        stack, mocks = self._cheer_flow_mocks(red_dominant=True)
+        mocks["wait_until"].side_effect = [True, False]
+        with stack, self.task._collect_issues() as issues, \
+                patch.object(self.task, "save_failure_screenshot"), patch.object(self.task, "sleep"), \
+                patch.object(self.task, "_recover_to_lobby", return_value=True) as recover:
+            self.task._do_champion_arena_cheer()
+        self.assertEqual(["box_carena_cheer_button", "box_carena_cheer_detail_confirm"],
+                         [c.args[0] for c in mocks["click_box"].call_args_list])
+        recover.assert_called_once()
+        self.assertFalse(self.task.is_done("champion_arena"))
+        self.assertEqual({"冠军竞技场应援": "待核实"}, issues)
 
     def test_flow_cheers_red_dominant_side(self):
         """成功分支：应援现状红橙段占优 → 选左侧选手 → 确认应援 → 逐级返回方舟。"""

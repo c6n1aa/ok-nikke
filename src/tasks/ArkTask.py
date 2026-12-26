@@ -10,6 +10,7 @@ from ok.task.exceptions import (  # 任务停止中断与界面断言/战斗超�
 )
 
 from src import event_calendar  # 只读本地活动日历缓存，用于冠军竞技场应援期的前置判断。
+from src.event_calendar import WindowState
 from src.tasks.NikkeBaseTask import NikkeBaseTask  # 项目基类，所有任务统一继承它。
 
 # 塔号 -> 企业名，用于战斗失败时提醒用户。
@@ -209,6 +210,11 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         checks = self._enabled_completion()
         if not checks or all(checks):
             self.log_info("方舟已启用的项目均已完成，跳过" if checks else "方舟无可执行项目，跳过")
+            if not self.is_screen("lobby"):
+                self.ensure_screen("lobby", raise_on_fail=False)
+            return
+        if (checks.count(False) == 1 and self.config.get("冠军竞技场") and not self.is_done("champion_arena")
+                and self._skip_closed_cheer()):
             if not self.is_screen("lobby"):
                 self.ensure_screen("lobby", raise_on_fail=False)
             return
@@ -872,37 +878,44 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
         if self.is_done("champion_arena", "day"):  # 本周期内已完成则直接跳过。
             self.log_info("今日冠军竞技场应援已完成，跳过")  # 记录跳过原因。
             return  # 结束本子流程。
-        success = self.try_step(  # 应援整体流程以方舟为起点，用恢复协议包裹。
-            lambda: self._do_champion_arena_cheer_flow(),  # 执行冠军竞技场应援流程。
-            name="冠军竞技场应援",  # 步骤名用于日志与失败截图。
-            raise_on_fail=False,  # 多次失败后跳过而非抛异常。
-        )
+        if self._skip_closed_cheer():
+            return
+        self._cheer_pending = False
+
+        def attempt():
+            if not self._cheer_pending:
+                self._do_champion_arena_cheer_flow()
+
+        success = self.try_step(attempt, name="冠军竞技场应援", raise_on_fail=False)
+        if self._cheer_pending:
+            self._report_result("冠军竞技场应援", "待核实")
+            return
         if not success:  # 流程多次失败。
             self.log_warning("冠军竞技场应援流程多次失败，跳过")  # 记录跳过原因。
             return  # 不标记完成，下次可重试。
         self.mark_done("champion_arena", "day")  # 记录本周期已完成。
         self.log_info("冠军竞技场应援任务完成")  # 记录子流程完成。
 
-    def _arena_cheer_closed_by_calendar(self):  # 按本地活动日历缓存判断当前是否不在应援期（只读缓存，不联网）。
-        """当日快照且当前不在任一应援窗口（含当日快照无应援条目）时返回 True；无当日快照时返回 False，交回实机判定。"""
-        snapshot = event_calendar.load_snapshot()  # 只读 cache/event_banner/calendar.json。
-        if snapshot is None or not snapshot.is_current_game_day():  # 无缓存，或快照跨过了官方时区 05:00 刷新（不是当日快照）。
-            self.log_info("冠军竞技场应援：无当日本地活动日历快照，按实机状态判断。")  # 记录交回实机。
-            return False  # 交回实机：由页面上的应援按钮可用性兜底判断。
-        windows = snapshot.status_windows(_CARENA_CHEER_TYPE_PREFIX)  # 按前缀一次取全部应援窗口。
-        if not windows:  # 当日快照里没有应援条目：官方已下架/赛季结束。
-            self.log_info("冠军竞技场应援：活动日历无应援条目，视为已结束，跳过。")  # 记录跳过原因。
-            return True  # 不在应援期。
+    @staticmethod
+    def _cheer_window():
+        snapshot = event_calendar.load_snapshot()
         now = time.time()
-        if any(start <= now <= end for start, end in windows):  # 处于任一应援窗口。
-            self.log_info("冠军竞技场应援：活动日历显示处于应援期，按实机状态执行。")  # 记录执行。
-            return False  # 在应援期。
-        self.log_info("冠军竞技场应援：活动日历显示不在应援期，跳过。")  # 记录跳过原因。
-        return True  # 不在任何应援窗口。
+        if snapshot is None or not snapshot.is_current_game_day(now):
+            return WindowState.UNKNOWN
+        return snapshot.window_state(_CARENA_CHEER_TYPE_PREFIX, prefix=True, now=now)
 
-    def _do_champion_arena_cheer_flow(self):  # 应援整体流程：方舟→竞技场→冠军竞技场主界面→对应应援界面→应援弹窗→应援→逐级返回方舟。
-        if self._arena_cheer_closed_by_calendar():  # 活动日历显示不在应援期。
-            return  # 跳过（由调用方统一标记完成）。
+    def _skip_closed_cheer(self):
+        state = self._cheer_window()
+        if state == WindowState.LATER_TODAY:
+            self.log_info("本游戏日稍后还有冠军应援，本次跳过。")
+            return True
+        if state == WindowState.CLOSED:
+            self.log_info("本游戏日已无冠军应援时段。")
+            self.mark_done("champion_arena", "day")
+            return True
+        return False
+
+    def _do_champion_arena_cheer_flow(self):
         self._nav_to_arena()  # 确保处于竞技场界面（正常已就位；失败恢复回大厅后由此重新进入）。
         self.transition("carena_home", click_feature="champion_arena", wait_confirm=10, after_sleep=1)  # 点冠军竞技场入口并确认进入主界面。
         self._enter_carena_cheer_page()  # 按当前应援段进入对应应援界面（含上一轮应援结果遮罩清理）。
@@ -916,8 +929,15 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             self._back_through_screens("carena_home", "arena", "ark")  # 仍按原路径逐级返回方舟。
             return  # 由调用方标记本周期已完成。
         self.wait_click_feature(self._cheer_target_feature(), raise_if_not_found=True, after_sleep=1)  # 点占比更大一方的选择按钮。
-        self.click_box("box_carena_cheer_detail_confirm", raise_if_not_found=True, after_sleep=2)  # 点应援确认按钮提交，弹窗随后自动关闭。
-        self._back_through_screens("carena_home", "arena", "ark")  # 应援界面→冠军竞技场主界面→竞技场→方舟逐级返回。
+        self._cheer_pending = True
+        self.click_box("box_carena_cheer_detail_confirm", raise_if_not_found=True, after_sleep=2)
+        if not self.wait_until(self._cheer_submitted, time_out=5, settle_time=0.5, raise_if_not_found=False):
+            raise WaitFailedException("应援提交后未确认弹窗关闭")
+        self._back_through_screens("carena_home", "arena", "ark")
+        self._cheer_pending = False
+
+    def _cheer_submitted(self):
+        return not self._cheer_dialog_open() and any(self.is_screen(screen) for screen, _ in _CARENA_CHEER_ENTRIES)
 
     def _enter_carena_cheer_page(self):  # 进入应援界面：按当前应援段选入口卡片，界面没有应援按钮则退回主界面换另一个入口。
         for screen, box in self._carena_cheer_entry_order():  # 依次尝试两个入口卡片。
@@ -965,9 +985,12 @@ class ArkTask(NikkeBaseTask):  # 方舟任务：执行企业塔/模拟室/拦截
             return None  # 段号未知。
         return event_type[len(_CARENA_CHEER_TYPE_PREFIX):]  # 去掉前缀即段号。
 
-    def _cheer_side_selected(self):  # 弹窗内是否已有一侧处于「已选择」：已应援侧按钮换样式，模板不再命中。
-        return (self.find_one("carena_cheer_detail_p1") is None
-                or self.find_one("carena_cheer_detail_p2") is None)  # 弹窗已确认打开时，缺失的一侧即已选择。
+    def _cheer_side_selected(self):
+        left = self.find_one("carena_cheer_detail_p1") is not None
+        right = self.find_one("carena_cheer_detail_p2") is not None
+        if not left and not right:
+            raise WaitFailedException("应援弹窗两侧状态均未识别")
+        return left != right
 
     def _close_cheer_dialog(self):  # 关闭应援弹窗：点弹窗外的遮罩空白（模态弹窗通用关闭方式，对皮肤免疫）。
         self.close_popup_by_blank(lambda: not self._cheer_dialog_open(), raise_on_fail=False)  # 未确认关闭也不抛错，交由上层恢复兜底。
