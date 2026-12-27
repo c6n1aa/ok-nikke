@@ -315,7 +315,7 @@ class Workbench(QObject):
         device.addWidget(self.resolution)
         self.launcher = TransparentPushButton(FluentIcon.SETTING, tr("启动与连接"))
         self.launcher.setToolTip(tr("前往启动与连接设置"))
-        self.launcher.clicked.connect(lambda: communicate.global_config.emit(LAUNCHER_PATH_KEY))
+        self.launcher.clicked.connect(lambda: communicate.global_config.emit(self.launcher_key))
         device.addWidget(self.launcher, 0, Qt.AlignLeft)
         tab.interaction_container.topLayout.setDirection(self.selectors.Direction.TopToBottom)
         tab.interaction_container.topLayout.setSpacing(6)
@@ -381,7 +381,8 @@ class Workbench(QObject):
         self.card.contentLabel.setText(resolution if resolution and state.connected and self.compact else detail)
         self.card.contentLabel.setToolTip(detail)
         self.resolution.setText(tr(note))
-        if not basic.get(LAUNCHER_PATH_KEY) and not state.connected:
+        self.launcher_key = AUTO_DAILY_KEY if basic.get(LAUNCHER_PATH_KEY) else LAUNCHER_PATH_KEY
+        if self.launcher_key == LAUNCHER_PATH_KEY:
             launcher = tr("选择启动器")
         else:
             launcher = tr("新连接后自动日常" if basic.get(AUTO_DAILY_KEY) else "新连接后手动选任务")

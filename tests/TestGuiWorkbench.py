@@ -763,6 +763,33 @@ class TestGuiWorkbench(unittest.TestCase):
                 cfg.set(cfg.language, language, save=False)
                 cfg.set(cfg.themeMode, theme, save=False)
 
+    def test_workbench_shortcut_focus_matches_launcher_configuration(self):
+        prefs = self.settings.preferences
+        indicator = prefs.rows[AUTO_DAILY_KEY].switch_button.indicator
+
+        def open_settings(key):
+            self.host.switchTo(self.settings)
+            self.settings.goto_config(key)
+
+        communicate.global_config.connect(open_settings)
+        self.addCleanup(communicate.global_config.disconnect, open_settings)
+        for path, expected in (("C:/NIKKE/Launcher.lnk", indicator), ("", prefs.path)):
+            with self.subTest(path=path):
+                prefs.basic.update({LAUNCHER_PATH_KEY: path})
+                prefs.load_path()
+                self.device["connected"] = False
+                self.show(self.home, 760, 450)
+                self.home.workbench.refresh()
+                before = dict(prefs.basic)
+                self.home.workbench.launcher.click()
+                self.qt.processEvents()
+                self.assertIs(self.settings, self.host.stackedWidget.currentWidget())
+                self.assertIs(expected, self.host.focusWidget())
+                self.assertTrue(self.settings.viewport().rect().contains(
+                    expected.mapTo(self.settings.viewport(), expected.rect().center())))
+                self.assertEqual(before, dict(prefs.basic))
+        self.saved.assert_not_called()
+
     def test_invalid_launcher_path_keeps_old_value(self):
         prefs = self.settings.preferences
         old = str(Path("previous.exe").resolve())

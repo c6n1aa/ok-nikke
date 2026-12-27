@@ -5,7 +5,8 @@ from ok.ui.qt.common.config import Language, Theme, cfg
 from ok.ui.qt.common.design_system import DesignToken
 from ok.ui.qt.tasks.LabelAndWidget import LabelAndWidget
 from ok.util.GlobalConfig import SYSTEM_NOTIFICATION_ENABLED
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -17,6 +18,7 @@ from qfluentwidgets import (
     TransparentPushButton,
     TransparentToolButton,
     setTheme,
+    themeColor,
 )
 
 from src.patches.basic_options import AUTO_DAILY_KEY, LAUNCHER_PATH_KEY, MCP_SERVER_KEY
@@ -124,6 +126,9 @@ class Preferences(QObject):
         self.start_options = line()
         for key in (_AUTO, AUTO_DAILY_KEY):
             self.start_options.addWidget(self.rows[key], 1)
+        self.daily_row = self.rows[AUTO_DAILY_KEY]
+        self.daily_row.installEventFilter(self)
+        self.daily_row.switch_button.indicator.installEventFilter(self)
         panel.body.addLayout(self.start_options)
         self.start_hint = caption()
         self.start_hint.setContentsMargins(DesignToken.ROW_HORIZONTAL_PADDING, 4, DesignToken.ROW_HORIZONTAL_PADDING, 8)
@@ -196,15 +201,37 @@ class Preferences(QObject):
         stack_layout(self.theme_options, available < self.theme_width)
         stack_layout(self.rows[LAUNCHER_PATH_KEY].layout, width < 710)
 
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            self.daily_row.update()
+        elif event.type() == QEvent.Paint and obj is self.daily_row and obj.switch_button.indicator.hasFocus():
+            with QPainter(obj) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(themeColor())
+                painter.setOpacity(0.10)
+                painter.drawRoundedRect(obj.rect().adjusted(2, 2, -2, -2), 5, 5)
+                painter.setOpacity(1)
+                painter.drawRoundedRect(2, (obj.height() - 20) // 2, 3, 20, 1.5, 1.5)
+        return False
+
     def locate(self, key):
         row = self.rows.get(key)
         if row is None:
             return False
         if key in self.advanced_keys and self.advanced.isHidden():
             self.toggle_advanced()
-        QTimer.singleShot(0, self.tab, lambda: self.tab.ensureWidgetVisible(row))
-        if key == LAUNCHER_PATH_KEY:
-            self.path.setFocus()
+
+        def focus_row():
+            if not self.tab.isVisible():
+                return
+            self.tab.ensureWidgetVisible(row)
+            if key == LAUNCHER_PATH_KEY:
+                self.path.setFocus()
+            elif key == AUTO_DAILY_KEY:
+                row.switch_button.indicator.setFocus(Qt.TabFocusReason)
+
+        QTimer.singleShot(0, self.tab, focus_row)
         return True
 
     def load_path(self):
