@@ -54,13 +54,21 @@ The official notice dated 2026/09/16:
 
 1. Download the portable package `ok-nikke-win32-portable.zip` from [GitHub Releases](https://github.com/c6n1aa/ok-nikke/releases) and extract it to an English path.
 2. Run `ok-nikke.exe` (administrator privileges are required; it elevates automatically).
-3. Start the game.
-4. Open the "Daily settings" view and toggle or configure the tasks to run.
-![daily_config.png](docs/images/daily_config.png)
-5. Return to the "Tasks" view and click "Daily" to start.
-![task.png](docs/images/task.png)
+3. Open the game and select **Connect** on **Home**. On the global server, you can also choose a launcher under **Settings → Startup and connection** and select **Launch and connect**.
 
-Notes:
+   ![Home after connecting, with sample version, progress and events](docs/en/images/app.png)
+
+4. In **Daily setup**, use the **Daily** switches to include tasks. Select a task name to edit its shopping list, squads or other options.
+
+   ![Anomaly Interception mode and squads in Daily setup](docs/en/images/daily_config.png)
+
+5. Select **Run dailies**. For a single task, select **Run once** on **Tasks**, even if the task is excluded from dailies.
+
+   ![Tasks with daily and individual run controls](docs/en/images/task.png)
+
+To connect and run dailies when the app opens, enable both switches under **Settings → Startup and connection**. See [Automatic startup](docs/en/getting-started.md#automatic-startup).
+
+### Requirements
 
 - System requirement: Windows 10 1809 or later (the synthetic pointer APIs were introduced in that version).
 - The game must run at a 16:9 resolution of at least 1600×900.
@@ -72,7 +80,7 @@ Notes:
 
 This project collects no usage statistics or crash reports and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default.
 
-- The app checks GitHub or CNB for updates at startup or when you request a check.
+- The app checks GitHub or CNB for updates at startup or on request. Opening **About** can fetch missing release notes for the selected version from the update source.
 - It fetches the official event calendar and images as needed at startup or during event tasks.
 - It downloads the selected version and required dependencies after you confirm an upgrade or downgrade.
 
@@ -80,27 +88,26 @@ This project collects no usage statistics or crash reports and leaves the upstre
 
 Delete the entire application folder.
 
-## 📝 TODO
+## 🌐 Interface language
 
-- [ ] i18n
-- [ ] TBD
+Under **Settings → Appearance and language**, choose Simplified Chinese, Traditional Chinese, English, Japanese or the system language. Restart the app to apply the change. Task settings and completion records are preserved. See the [localization checklist](i18n/TODO.md) for in-game text recognition coverage.
 
 ## ✨ Features
 
 | Task | Description |
 | --- | --- |
-| Daily | Orchestration task that runs the subtasks below according to its settings |
-| Harvest | Collect friendship points, mailbox rewards and PASS (event/task pass) rewards |
-| Outpost Defense | Farm the outpost defense, optionally spending gems for extra runs |
-| Cash Shop | Claim free STEP UP / daily / weekly / monthly packages |
-| Shop | Buy items from the ordinary / arena / scrapyard shops |
-| Recruit | Event free recruit / friendship-point recruit / ordinary recruit |
-| Outpost | Dispatch / advise / brief encounters |
-| Ark | Manufacturer towers / simulation room / interception / arena |
-| Raid | Limited-time challenges (co-op / solo raid) |
-| Event | Generic handling of limited-time events (check-in stamp / story push (BETA) + sweep / challenge / mission rewards / minigame) |
+| Dailies | Run the groups selected in Daily setup and claim mission rewards |
+| Collect | Collect Social Points, Mail and PASS rewards |
+| Wipe Out | Use the free Outpost Wipe Out and optionally spend Gems on extra attempts |
+| Cash Shop | Claim free STEP UP, daily, weekly and monthly packs |
+| Shop | Buy items in the General Shop, Arena Shop and Recycling Shop |
+| Recruit | Free event recruit, Social Point Recruit and Discounted Ordinary Recruit |
+| Outpost | Dispatch, Advise and Brief Encounters |
+| Ark | Manufacturer Towers, Simulation Room, Interception and Arena |
+| Raids | Coordinated Operation and Solo Raid |
+| Events | Check-in, story progress (beta), Quick Battle, challenges, event missions and minigames |
 
-Except for "Daily", every task above can be run individually from the "Tasks" view. You can also enable them in the "Daily settings" and let "Daily" orchestrate them into a single queue that runs in order.
+Daily and individual runs share settings and completion records. See [Quick Start](docs/en/getting-started.md) for queues, completion records, log exports and updates.
 
 ## 🔧 Troubleshooting
 

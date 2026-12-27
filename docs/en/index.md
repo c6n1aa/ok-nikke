@@ -6,6 +6,8 @@ ok-nikke is an automation app for the Windows client of Goddess of Victory: NIKK
 
 ## Features
 
+- **Home** shows the connection, daily progress and events. [Quick Start](getting-started.md) covers automatic startup and task settings.
+- **Interface languages** include Simplified Chinese, Traditional Chinese, English and Japanese. Change the language in **Settings → Appearance and language** and restart.
 - **Input method**: `SyntheticTouch` uses a synthetic touch pointer (WM_POINTER) to bypass the game's input filtering and requires the game window in the foreground. Screenshots prefer WGC background capture. While a task runs, the app pauses automatically when the game window loses focus and resumes when it comes back.
 - **Image recognition**: OpenCV template matching (COCO-managed assets) combined with onnxocr (PaddleOCR v5 + onnxruntime) to read text and locate buttons.
 - **Resolution adaptive**: supports 16:9 (minimum 1600×900); assets are based on 2560×1440 and scaled to the current resolution automatically.
@@ -15,7 +17,7 @@ ok-nikke is an automation app for the Windows client of Goddess of Victory: NIKK
 
 This project collects no usage statistics or crash reports and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default.
 
-- The app checks GitHub or CNB for updates at startup or when you request a check.
+- The app checks GitHub or CNB for updates at startup or on request. Opening **About** can fetch missing release notes for the selected version from the update source.
 - It fetches the official event calendar and images as needed at startup or during event tasks.
 - It downloads the selected version and required dependencies after you confirm an upgrade or downgrade.
 
@@ -23,18 +25,18 @@ This project collects no usage statistics or crash reports and leaves the upstre
 
 | Task | Description |
 | --- | --- |
-| Daily | Orchestration task that runs the subtasks below according to its settings |
-| Harvest | Collect friendship points, mailbox rewards and PASS (event/task pass) rewards |
-| Outpost Defense | Farm the outpost defense, optionally spending gems for extra runs |
-| Cash Shop | Claim free STEP UP / daily / weekly / monthly packages |
-| Shop | Buy items from the ordinary / arena / scrapyard shops |
-| Recruit | Event free recruit / friendship-point recruit / ordinary recruit |
-| Outpost | Dispatch / advise / brief encounters |
-| Ark | Manufacturer towers / simulation room / interception / arena |
-| Raid | Limited-time challenges (co-op / solo raid) |
-| Event | Generic handling of limited-time events (check-in stamp / story push (BETA) + sweep / challenge / mission rewards / minigame) |
+| Dailies | Run the groups selected in Daily setup and claim mission rewards |
+| Collect | Collect Social Points, Mail and PASS rewards |
+| Wipe Out | Use the free Outpost Wipe Out and optionally spend Gems on extra attempts |
+| Cash Shop | Claim free STEP UP, daily, weekly and monthly packs |
+| Shop | Buy items in the General Shop, Arena Shop and Recycling Shop |
+| Recruit | Free event recruit, Social Point Recruit and Discounted Ordinary Recruit |
+| Outpost | Dispatch, Advise and Brief Encounters |
+| Ark | Manufacturer Towers, Simulation Room, Interception and Arena |
+| Raids | Coordinated Operation and Solo Raid |
+| Events | Check-in, story progress (beta), Quick Battle, challenges, event missions and minigames |
 
-Except for "Daily", every task can be run individually from the "Tasks" view, or enabled in the "Daily settings" and orchestrated by "Daily" into a single queue.
+Daily and individual runs share settings and completion records. See [Quick Start](getting-started.md) for queues, completion records, log exports and updates.
 
 ## Start Here
 

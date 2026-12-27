@@ -1,39 +1,74 @@
 # Quick Start
 
-## Download and Run
+## Download and run
 
-1. Download `ok-nikke-win32-portable.zip` from [GitHub Releases](https://github.com/c6n1aa/ok-nikke/releases) and extract it to an English path.
-2. Run `ok-nikke.exe` (administrator privileges are required; it elevates automatically, so accept the UAC prompt).
-3. Start the game.
-4. Open the "Daily settings" view and toggle or configure the tasks to run.
+The screenshots use sample versions, events and completion records. Both startup switches are off by default.
 
-    ![Daily settings view](../images/daily_config.png)
+1. Download `ok-nikke-win32-portable.zip` from [GitHub Releases](https://github.com/c6n1aa/ok-nikke/releases) and extract it to a folder with an ASCII path.
+2. Run `ok-nikke.exe` and accept the administrator prompt.
+3. Open the game and select **Connect** on **Home**. On the global server, you can also choose the launcher or a shortcut under **Settings → Startup and connection**, then select **Launch and connect**. The app opens **Tasks** once connected. **Cancel connection** stops the attempt and leaves the game open.
 
-5. Return to the "Tasks" view and click "Daily" to start.
+   ![Home after connecting, with capture settings, daily progress and active events](images/app.png)
 
-    ![Tasks view](../images/task.png)
+4. Open **Daily setup**. Use the **Daily** switches to include tasks. Select a task name to edit its options. In a narrow window, use the dropdown at the top.
 
-## Usage Notes
+   ![Ark settings with Anomaly Interception and squads for each boss](images/daily_config.png)
 
-- Each subtask under the "Tasks" view can be run individually and once; changing a task's settings under the "Tasks" view syncs them into the daily settings.
-- **Global server** users can set the launcher path via the settings view and afterwards start the game directly from inside the app.
-- System requirement: Windows 10 1809 or later (the synthetic pointer APIs were introduced in that version).
-- The game must run at a 16:9 resolution of at least 1600×900.
-- Input method: `SyntheticTouch` uses a synthetic touch pointer (WM_POINTER) to bypass the game's input filtering and requires the game window in the foreground.
-- While a task runs, if the game window loses focus or is not in the foreground the app pauses automatically and resumes when the game window comes back, so clicks are not lost.
-- Task switches and settings are all selected in the main window; the app tracks daily, weekly, or monthly completion and skips already finished tasks.
+5. Select **Run dailies**. To run one task, select **Run once** on **Tasks**. While a task is running, you can queue others or remove them from the queue.
 
-## In-App Updates
+   ![Tasks with daily status, individual run controls and completion records](images/task.png)
 
-Under "About → App update" you can check for updates and switch the update source (Auto / GitHub / CNB mirror) and the dependency index (Auto / official PyPI / Tsinghua / Alibaba Cloud / Tencent Cloud):
+## Automatic startup
 
-- The update source defaults to "Auto": Chinese systems use the CNB mirror, other systems use GitHub.
-- The index defaults to "Auto": Chinese systems use the Tsinghua mirror, others use official PyPI.
-- Updating pulls the code, reinstalls dependencies when needed and restarts the app; **a console window shows the progress** (fetch / dependencies / failure reason), the log is `logs/update.log`, and the failure reason is also shown in "About → App update".
+Under **Settings → Startup and connection**, browse for the global server launcher or paste the path to its `.exe` or `.lnk` file and press Enter. The two switches work independently.
 
-## Common Issues
+| What you want | Auto Start Game When App Starts | Run dailies on game launch |
+| --- | --- | --- |
+| Connect and choose tasks manually | Off | Off |
+| Connect on startup, then choose tasks manually | On | Off |
+| Connect manually, then run dailies automatically | Off | On |
+| Connect and run dailies on startup | On | On |
 
-- **Black screenshots or no recognition**: make sure the game also runs as administrator (the app elevates itself), and turn off HDR or allow the AutoHDR prompt.
-- **Game picture disturbed by overlays**: close other software that adds overlay layers to the game (e.g. MSI Afterburner, GamePP).
-- **Resolution mismatch**: make sure the game window is 16:9 and at least 1600×900.
-- **App won't start after an update**: delete the `configs/` folder and restart (this resets task settings); if it still fails, re-download the portable package from Releases.
+Automatic dailies run once on the first connection to a new game process. Resuming a paused task or queue and starting an individual task do not trigger an extra daily run.
+
+![Settings with startup options, global shortcut, appearance, language and notifications](images/settings.png)
+
+## Daily setup and completion records
+
+Home shows how many included groups have finished in the current period. Select a group, an event or the gear on **Tasks** to edit the same settings. Daily and individual runs share options and records. Turning off a parent option preserves its child settings. If a run ends with incomplete items, the next run replaces the result automatically.
+
+- Dailies finish by claiming mission rewards, then PASS rewards if enabled. With all groups off, **Claim missions only** still works. Extra Wipe Outs and Discounted Ordinary Recruit can spend Gems.
+- Use **Manage all records** in **Daily setup** or **Records** under a group to clear selected daily, weekly or monthly records. Clearing a record may repeat the task. It preserves the number of Wipe Outs already purchased with Gems.
+- **Reset group** preserves daily membership and completion records. **Reset app settings** preserves task settings, records, capture method and update source.
+
+## Appearance and language
+
+Under **Settings → Appearance and language**, choose Simplified Chinese, Traditional Chinese, English, Japanese or the system language. Theme changes apply immediately. Restart the app to change language. Shopping lists and squad selections are preserved. See the [localization checklist](../../i18n/TODO.md) for in-game text recognition coverage.
+
+## Running tasks
+
+- The default global shortcut is **F9**. It starts, pauses or resumes automation. Connecting alone does not bring the game to the foreground.
+- If the game exits, the current task stops. While the app stays open, queued tasks remain available. **Queue** adds a task without reconnecting. **Resume queue** reconnects and continues.
+- Windows 10 version 1809 or later is required. The game must run at 16:9 and at least 1600 × 900.
+- Keep the game in the foreground and unobstructed. Losing focus pauses automation. Returning to the game resumes it unless you paused manually. Synthetic touch stops if another window covers the target.
+- **Export logs** on **Home** saves a local archive in Downloads. Screenshots are optional. Check the archive for personal information before sharing.
+
+## In-app updates
+
+Open **About → Release notes** to read the installed version’s notes offline. When a newer version is available or you select one, its notes appear above the installed version. The app checks the selected update source for missing notes.
+
+![About with the selected and installed versions in the release notes card](images/about.png)
+
+Both Chinese interfaces display Simplified Chinese release notes. English and Japanese interfaces display English notes. Older entries keep their original language. Version switching is unavailable while connecting, running tasks or holding queued tasks.
+
+Under **About → App update**, select **Check for updates** or change the update source and pip mirror. **Auto** uses CNB and the Tsinghua mirror on Chinese systems, and GitHub and PyPI elsewhere. Alibaba Cloud and Tencent Cloud mirrors are also available.
+
+After you confirm a version change, a console shows progress. The updater downloads the code, reinstalls dependencies if needed and restarts the app. Check `logs/update.log` or **About → App update** for errors.
+
+## Common issues
+
+- **Black screenshots or missing recognition** — Check that the game also runs as administrator and turn off HDR. Try a different capture method on **Home**.
+- **Overlays** — Close apps that draw over the game or cover the target.
+- **Resolution mismatch** — Check the game window’s aspect ratio and resolution.
+- **Update check failed** — Check connectivity or switch the update source under **About → App update**.
+- **App won't start after updating** — Check `logs/update.log` and `logs/ok-script.log`. To test with fresh settings, close the app, back up `configs/`, rename the original folder and restart. If needed, extract a new portable package to a separate directory to preserve your settings and records.
