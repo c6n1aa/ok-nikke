@@ -33,8 +33,9 @@ def _normalize_answer_text(text):
     return re.sub(r"[\W_]+", "", text or "")
 
 
-def _normalize_character_name(name):  # 角色名归一键：去全部非文字字符并统一大小写，用于跨标点比对。
-    return re.sub(r"[\W_]+", "", (name or "").strip()).casefold()  # 与 _normalize_answer_text 同源，另加大小写归一。
+def _normalize_character_name(name):
+    parts = [_normalize_answer_text(part) for part in re.split(r"[:：]", name or "")]
+    return "".join(parts).casefold() if all(parts) else ""
 
 
 class OutpostTask(NikkeBaseTask):
@@ -244,10 +245,10 @@ class OutpostTask(NikkeBaseTask):
                 self._exit_advise_to_lobby()
                 return
 
-    def _read_advise_name(self):  # OCR 咨询详情页角色名称区域，返回文本（无识别结果返回空串）。
-        box = self._box_or_fail("box_advise_nikke_name")  # 详情页名字条区域（区别于列表页点击槽 box_advise_nikke）。
-        texts = self.ocr(box=box)  # 区域内 OCR 获取全部文本框。
-        return texts[0].name if texts else ""  # 取第一个文本框作为角色名称。
+    def _read_advise_name(self):
+        box = self._box_or_fail("box_advise_nikke_name")
+        texts = sorted(self.ocr(box=box) or [], key=lambda item: item.x)
+        return "".join(item.name.strip() for item in texts if item.name)
 
     def _switch_advise_nikke(self, name):
         next_box = self._box_or_fail("advise_next")
@@ -264,7 +265,8 @@ class OutpostTask(NikkeBaseTask):
         if not self.wait_screen("advise_nikke", time_out=2):
             return None
         current = self._read_advise_name()
-        return current if current and current != name else None
+        key = _normalize_character_name(current)
+        return current if key and key != _normalize_character_name(name) else None
 
     @staticmethod
     def _advise_digits(image):
