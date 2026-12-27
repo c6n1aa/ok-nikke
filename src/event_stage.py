@@ -436,6 +436,36 @@ def find_stage(rows, stage_id, allowed=ALLOWED_IDS):
     return None
 
 
+def target_gap_band(rows, stage_id, list_box):
+    """仅用相邻实读编号限定一行 OCR 区域，蛇形地图的横坐标仍须读出。"""
+    if stage_id not in ALLOWED_IDS[1:-1]:
+        return None
+    index = ALLOWED_IDS.index(stage_id)
+    upper = find_stage(rows, ALLOWED_IDS[index - 1])
+    lower = find_stage(rows, ALLOWED_IDS[index + 1])
+    if not upper or not lower or upper.source != SOURCE_NUMBER or lower.source != SOURCE_NUMBER:
+        return None
+    top, bottom = _box_center_y(upper.box), _box_center_y(lower.box)
+    pitch = (bottom - top) / 2
+    if pitch < BAND_HEIGHT_STEP:
+        return None
+    return band_box(list_box, top + pitch, pitch, list_box.y + list_box.height)
+
+
+def find_gap_number(blocks, stage_id, band):
+    numbers = [(block, ids[0]) for block in blocks
+               if block.score >= MIN_SCORE and (ids := stage_id_candidates(block.text))]
+    if len(numbers) != 1:
+        return None
+    block, number = numbers[0]
+    if block.score < 0.85 or number != stage_id:
+        return None
+    if not (band.x <= block.center_x < band.x + band.width and band.y <= block.center_y < band.y + band.height):
+        return None
+    rect = (band.x, band.y, band.width, band.height)
+    return StageRef(stage_id, _number_row_box(block, band.height, rect, block.center_y), SOURCE_NUMBER)
+
+
 def to_block(item, box, upscale):
     x, y = int(box.x), int(box.y)
     return Block(text=item.name, score=item.confidence,

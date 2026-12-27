@@ -104,6 +104,39 @@ class TestEventStageFixtures(unittest.TestCase):
 
 
 class TestEventStageBlocks(unittest.TestCase):
+    def test_target_band_uses_both_numbered_neighbours_but_not_their_column(self):
+        box = Box(810, 0, 622, 1228)
+        rows = [es.StageRef("1-10", (1180, 375, 1299, 477), es.SOURCE_NUMBER),
+                es.StageRef("1-12", (1182, 731, 1297, 833), es.SOURCE_NUMBER)]
+        band = es.target_gap_band(rows, "1-11", box)
+        self.assertEqual((810, 508, 622, 192), (band.x, band.y, band.width, band.height))
+        number = es.Block("11", 0.98, 999, 588, 1019, 618)
+        row = es.find_gap_number([number], "1-11", band)
+        self.assertEqual(("1-11", es.SOURCE_NUMBER), (row.stage_id, row.source))
+        x1, y1, x2, y2 = row.box
+        self.assertEqual((1009, 603), ((x1 + x2) / 2, (y1 + y2) / 2))
+
+    def test_no_target_band_for_missing_inferred_or_overlapping_neighbours(self):
+        box = Box(810, 0, 622, 1228)
+        first = es.StageRef("1-08", (940, 300, 1060, 400), es.SOURCE_NUMBER)
+        for other in (es.StageRef("1-10", (940, 520, 1060, 620), es.SOURCE_SEQUENCE),
+                      es.StageRef("1-11", (940, 520, 1060, 620), es.SOURCE_NUMBER),
+                      es.StageRef("1-10", first.box, es.SOURCE_NUMBER)):
+            self.assertIsNone(es.target_gap_band([first, other], "1-09", box))
+        for target in ("1-01", "1-16", "2-11"):
+            self.assertIsNone(es.target_gap_band([first], target, box))
+
+    def test_narrow_gap_requires_a_unique_readable_target(self):
+        band = Box(810, 508, 622, 192)
+        target = es.Block("1-11", 1, 999, 588, 1019, 618)
+        other = es.Block("12", 1, 1220, 578, 1250, 613)
+        noisy = es.Block("11", 0.61, 999, 588, 1019, 618)
+        outside = es.Block("11", 1, 999, 730, 1019, 760)
+        for blocks in ([], [other], [target, other], [noisy], [outside], [es.Block("0/5", 1, 999, 588, 1019, 618)]):
+            with self.subTest(blocks=blocks):
+                self.assertIsNone(es.find_gap_number(blocks, "1-11", band))
+        self.assertIsNone(es.find_gap_number([es.Block("16", 1, 999, 588, 1019, 618)], "1-06", band))
+
     def test_stage_id_variants(self):
         cases = {
             'EVENT V1-06': ['1-06'],

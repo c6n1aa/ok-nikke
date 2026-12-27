@@ -25,6 +25,7 @@ from src.tasks.event._const import (
     _SWEEP_MAX_FEATURE,
     _SWEEP_PAGE_FEATURE,
     _SWEEP_START_BOX,
+    _SWIPE_END_RATIO,
 )
 
 
@@ -197,11 +198,39 @@ class EventStageMixin:
             return "gap"
         return "down" if target > ids[-1] else "up"
 
-    def _directed_stage(self, box, stage_id, direction):
+    def _search_stage_gap(self, box, rows, stage_id, layout):
+        band = event_stage.target_gap_band(rows, stage_id, box)
+        if band is not None:
+            row = event_stage.find_gap_number(self._ocr_region(band), stage_id, band)
+            if row is not None:
+                self.log_debug(f"窄带补扫定位到关卡 {stage_id}")
+                return row
+
+        rows = self._stage_rows(box)
+        row = event_stage.find_stage(rows, stage_id)
+        if row is not None or self._stage_direction(rows, stage_id) != "gap":
+            return row
+        band = event_stage.target_gap_band(rows, stage_id, box)
+        if band is None:
+            return None
+        swipe = self._swipe_list_down if band.y + band.height / 2 <= box.y + box.height / 2 else self._swipe_list_up
+        start = (_STAGE_SWIPE_START_RATIO + _SWIPE_END_RATIO) / 2
+        if not self._scroll_area(swipe, box, start, 1):
+            return None
+        if layout is not None and self._region_changed(layout, self._stage_layout()):
+            self._prepare_stage_list()
+            return None
+        row = event_stage.find_stage(self._stage_rows(box), stage_id)
+        if row is not None and row.source == event_stage.SOURCE_NUMBER:
+            self.log_debug(f"短滑后定位到关卡 {stage_id}")
+            return row
+        return None
+
+    def _directed_stage(self, box, rows, stage_id, direction):
         layout = self._stage_layout()
         for _ in range(_STAGE_SCAN_MAX_SCROLLS):
             if direction == "gap":
-                self.next_frame()  # read_rows 在新帧重新执行序列缺口补扫。
+                self.next_frame()
             elif direction == "down":
                 if not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):
                     break
@@ -210,31 +239,33 @@ class EventStageMixin:
             if layout is not None and self._region_changed(layout, self._stage_layout()):
                 self._prepare_stage_list()
                 break
+            if direction == "gap":
+                return self._search_stage_gap(box, rows, stage_id, layout)
             rows = self._stage_rows(box)
             row = event_stage.find_stage(rows, stage_id)
             if row is not None:
                 return row
-            if direction == "gap":
-                break
-            if self._stage_direction(rows, stage_id) != direction:
+            observed = self._stage_direction(rows, stage_id)
+            if observed == "gap":
+                direction = observed
+            elif observed != direction:
                 self.next_frame()
                 return event_stage.find_stage(self._stage_rows(box), stage_id)
         return None
 
-    def _locate_stage_row(self, stage_id):  # 查找指定关卡行并返回（行框对应当前屏幕，可直接点击）；未找到返回 None。
-        """先查当前屏和可靠编号指示的方向，失败时从顶部完整扫描一次。"""
-        box = self._stage_list_box()  # 列表区（同时是滚动区）。
-        if box is None:  # 区域缺失。
-            return None  # 无法定位。
+    def _locate_stage_row(self, stage_id):
+        box = self._stage_list_box()
+        if box is None:
+            return None
         rows = self._stage_rows(box)
         row = event_stage.find_stage(rows, stage_id)
-        if row is not None:  # 当前屏命中。
-            self.log_debug(f"当前屏定位到关卡 {stage_id}（行框 {row.box}）")  # 定位过程便于校准。
-            return row  # 返回可点击的行条目。
+        if row is not None:
+            self.log_debug(f"当前屏定位到关卡 {stage_id}（行框 {row.box}）")
+            return row
         direction = self._stage_direction(rows, stage_id)
         if direction:
             self.log_debug(f"扫荡目标 {stage_id} 查找方向 {direction}")
-            row = self._directed_stage(box, stage_id, direction)
+            row = self._directed_stage(box, rows, stage_id, direction)
             if row is not None:
                 return row
         elif sum(r.source == event_stage.SOURCE_NUMBER for r in rows) >= 2:
@@ -243,16 +274,16 @@ class EventStageMixin:
             if row is not None:
                 return row
         self.log_debug(f"扫荡目标 {stage_id} 回退完整搜索")
-        self._scroll_list_to_top(box, _STAGE_SWIPE_START_RATIO)  # 当前屏没有才归一到顶部，再向下逐屏找。
-        for index in range(_STAGE_SCAN_MAX_SCROLLS):  # 逐屏查找（带上限防死循环）。
-            row = event_stage.find_stage(self._stage_rows(box), stage_id)  # 在当前屏解析结果里按编号定位。
-            if row is not None:  # 命中（行框即当前屏坐标）。
-                self.log_debug(f"第 {index + 1} 屏定位到关卡 {stage_id}（行框 {row.box}）")  # 定位过程便于校准。
-                return row  # 返回可点击的行条目。
-            if index + 1 == _STAGE_SCAN_MAX_SCROLLS or not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):  # 下滚一屏步；到底返回 False。
-                break  # 到底仍未命中。
-        self.log_debug(f"逐屏查找未定位到关卡 {stage_id}")  # 记录未命中。
-        return None  # 未找到。
+        self._scroll_list_to_top(box, _STAGE_SWIPE_START_RATIO)
+        for index in range(_STAGE_SCAN_MAX_SCROLLS):
+            row = event_stage.find_stage(self._stage_rows(box), stage_id)
+            if row is not None:
+                self.log_debug(f"第 {index + 1} 屏定位到关卡 {stage_id}（行框 {row.box}）")
+                return row
+            if index + 1 == _STAGE_SCAN_MAX_SCROLLS or not self._scroll_list_down(1, box, _STAGE_SWIPE_START_RATIO):
+                break
+        self.log_debug(f"逐屏查找未定位到关卡 {stage_id}")
+        return None
 
     def _close_stage_detail(self, to_screen="event_stage_page"):
         self.wait_click_feature(_SWEEP_CLOSE_FEATURE, raise_if_not_found=True, after_sleep=1)

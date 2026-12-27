@@ -2830,6 +2830,98 @@ class TestEventTask(_DebugOffTestCase):
                       self._story_row("1-05"), self._story_row("1-13")]:
             self.assertIsNone(self.task._stage_direction([first, other], "1-11"))
 
+    def _mock_stage_gap(self, screens, blocks):
+        box = Box(810, 0, 622, 1228)
+        gap = [event_stage.StageRef("1-10", (1180, 375, 1299, 477), event_stage.SOURCE_NUMBER),
+               event_stage.StageRef("1-12", (1182, 731, 1297, 833), event_stage.SOURCE_NUMBER)]
+        self.enterContext(patch.object(self.task, "_stage_list_box", return_value=box))
+        self.enterContext(patch.object(self.task, "_stage_layout", return_value=None))
+        self.enterContext(patch.object(self.task, "_stage_rows", side_effect=[gap, gap, *screens]))
+        self.enterContext(patch.object(self.task, "next_frame"))
+        self.enterContext(patch.object(self.task, "_ocr_region", side_effect=[blocks]))
+        self.enterContext(patch.object(self.task, "click_box", side_effect=AssertionError("搜索不应点击关卡")))
+        self.enterContext(patch.object(self.task, "swipe", side_effect=AssertionError("未拦截的滑动")))
+        return box
+
+    def test_gap_reads_number_before_repeating_full_ocr_or_scrolling(self):
+        box = self._mock_stage_gap([], [event_stage.Block("11", 0.99, 999, 588, 1019, 618)])
+        with patch.object(self.task, "_scroll_list_to_top") as top, patch.object(self.task, "_scroll_area") as scroll:
+            row = self.task._locate_stage_row("1-11")
+        self.assertEqual("1-11", row.stage_id)
+        self.assertEqual(1009, (row.box[0] + row.box[2]) / 2)
+        self.task._stage_rows.assert_called_once_with(box)
+        self.task.next_frame.assert_called_once_with()
+        top.assert_not_called()
+        scroll.assert_not_called()
+
+    def test_gap_after_directional_scroll_reads_new_screen_without_more_swipes(self):
+        box = Box(810, 0, 622, 1228)
+        before = [self._story_row("1-07"), self._story_row("1-08")]
+        after = [event_stage.StageRef("1-10", (1180, 375, 1299, 477), event_stage.SOURCE_NUMBER),
+                 event_stage.StageRef("1-12", (1182, 731, 1297, 833), event_stage.SOURCE_NUMBER)]
+        number = event_stage.Block("11", 0.98, 999, 588, 1019, 618)
+        with patch.object(self.task, "_stage_list_box", return_value=box), \
+                patch.object(self.task, "_stage_layout", return_value=None), \
+                patch.object(self.task, "_stage_rows", side_effect=[before, after]), \
+                patch.object(self.task, "_ocr_region", side_effect=[[number]]), \
+                patch.object(self.task, "next_frame"), \
+                patch.object(self.task, "_scroll_list_down", side_effect=[True]) as down, \
+                patch.object(self.task, "_scroll_area", side_effect=AssertionError("目标已找到")), \
+                patch.object(self.task, "_scroll_list_to_top", side_effect=AssertionError("目标已找到")):
+            self.assertEqual("1-11", self.task._locate_stage_row("1-11").stage_id)
+        down.assert_called_once()
+
+    def test_gap_short_scroll_uses_new_row_without_full_search(self):
+        from src.tasks.event._const import _STAGE_SWIPE_START_RATIO, _SWIPE_END_RATIO
+
+        target = event_stage.StageRef("1-11", (965, 640, 1055, 780), event_stage.SOURCE_NUMBER)
+        box = self._mock_stage_gap([[target]], [])
+        with patch.object(self.task, "_scroll_list_to_top") as top, \
+                patch.object(self.task, "_scroll_area", side_effect=[1]) as scroll:
+            self.assertIs(target, self.task._locate_stage_row("1-11"))
+        top.assert_not_called()
+        scroll.assert_called_once()
+        gesture, area, start, steps = scroll.call_args.args
+        self.assertEqual(self.task._swipe_list_down, gesture)
+        self.assertIs(box, area)
+        self.assertLess(_SWIPE_END_RATIO, start)
+        self.assertLess(start, _STAGE_SWIPE_START_RATIO)
+        self.assertEqual(1, steps)
+
+    def test_gap_stuck_falls_back_once_without_guessing(self):
+        self._mock_stage_gap([[]], [event_stage.Block("0", 0.7, 999, 588, 1019, 618)])
+        with patch.object(self.task, "_scroll_list_to_top") as top, \
+                patch.object(self.task, "_scroll_area", side_effect=[0]) as scroll, \
+                patch.object(self.task, "_scroll_list_down", side_effect=[False]) as down:
+            self.assertIsNone(self.task._locate_stage_row("1-11"))
+        top.assert_called_once()
+        scroll.assert_called_once()
+        down.assert_called_once()
+
+    def test_gap_near_bottom_moves_up_and_ignores_inferred_row(self):
+        box = Box(810, 0, 622, 1228)
+        gap = [event_stage.StageRef("1-08", (1110, 605, 1210, 705), event_stage.SOURCE_NUMBER),
+               event_stage.StageRef("1-10", (1110, 961, 1210, 1061), event_stage.SOURCE_NUMBER)]
+        inferred = event_stage.StageRef("1-09", (1110, 700, 1210, 800), event_stage.SOURCE_SEQUENCE)
+        with patch.object(self.task, "_ocr_region", side_effect=[[]]), \
+                patch.object(self.task, "_scroll_area", side_effect=[1]) as scroll, \
+                patch.object(self.task, "_stage_rows", side_effect=[gap, [inferred]]) as read:
+            self.assertIsNone(self.task._search_stage_gap(box, gap, "1-09", None))
+        scroll.assert_called_once()
+        self.assertEqual(self.task._swipe_list_up, scroll.call_args.args[0])
+        self.assertEqual([call(box), call(box)], read.call_args_list)
+
+    def test_gap_scroll_discards_rows_if_mode_changed(self):
+        self._mock_stage_gap([[self._story_row("1-11")]], [])
+        old = np.zeros((16, 48, 3), np.uint8)
+        with patch.object(self.task, "_stage_layout", side_effect=[old, old, old + 255]), \
+                patch.object(self.task, "_prepare_stage_list") as prepare, \
+                patch.object(self.task, "_scroll_area", side_effect=[1]), \
+                patch.object(self.task, "_scroll_list_to_top") as top:
+            self.assertEqual("1-11", self.task._locate_stage_row("1-11").stage_id)
+        prepare.assert_called_once()
+        top.assert_called_once()
+
     def test_stuck_direction_falls_back_once(self):
         rows = [self._story_row("1-04"), self._story_row("1-05")]
         with patch.object(self.task, "_stage_list_box", return_value=object()), \
