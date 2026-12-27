@@ -1,45 +1,26 @@
-"""合成触控指针（WM_POINTER）输入后端。
+"""移植自 https://github.com/MaaXYZ/MaaFramework/blob/main/source/MaaWin32ControlUnit/Input/AnchoredTouchInput.cpp
 
-用 CreateSyntheticPointerDevice / InjectSyntheticPointerInput 注入 PT_TOUCH 触控，
-游戏收到 WM_POINTER 消息，绕过 NIKKE 对 SendInput / PostMessage 的过滤。
-
-本文件是 MaaXYZ/MaaFramework 的 AnchoredTouchInput 的 Python 移植改写版本：
-- 来源：https://github.com/MaaXYZ/MaaFramework 的
-  source/MaaWin32ControlUnit/Input/AnchoredTouchInput.cpp（main 分支）
-- 版权：Copyright (c) MaaXYZ，以 LGPL-3.0 授权；本文件随本项目按 GPL-3.0 分发
-  （LGPL-3.0 以 GPL-3.0 的条款为基础并附加额外许可），全文见 LICENSE 与 NOTICE。
-- 修改：2026-09-18 移植为 Python，并移除上游的「窗口借用」体系（dim_window /
-  ensure_hittable / 前序兄弟窗口 Z 序还原），改用 _bring_to_front 直接置前。
-
-移植要点（机制取自上游）：
-- 首个接触点是「主指针」会被提升为鼠标事件抢光标，故放 4x4 锚点窗口先按下占住主指针，
-  操作点作第二接触点注入。
-- 命中判定认 Z 序，注入前把游戏窗口提到最上层。
-- 键盘未实现（no-op 告警）。
-
-本地实现差异：
-- 注入坐标须减 (SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN)；上游只做 ClientToScreen，
-  不做该减法。
-- 另有坐标抖动、按住超时自动释放、queue 化 worker 等自有设计。
+Copyright (c) MaaXYZ。上游以 LGPL-3.0 授权，本文件随项目按 GPL-3.0 分发，见 LICENSE 与 NOTICE。
+2026-09-18 移植为 Python，移除上游窗口借用逻辑。锚点先占用主指针，避免操作点被提升为鼠标事件。
 """
 
 import ctypes
-import queue
 import random
 import threading
 import time
+from collections import deque
 from ctypes import wintypes
+from dataclasses import dataclass, field
 
 import win32con
 import win32gui
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.util.logger import Logger
 
+from src.ui.i18n import tr
+
 logger = Logger.get_logger(__name__)
 
-# ---------------------------------------------------------------------------
-# 常量
-# ---------------------------------------------------------------------------
 PT_TOUCH = 2
 POINTER_FEEDBACK_NONE = 3
 
@@ -57,19 +38,17 @@ FLAG_UP = POINTER_FLAG_UP
 TOUCH_FLAG_NONE = 0x00000000
 TOUCH_MASK = 0x00000001 | 0x00000002 | 0x00000004  # CONTACTAREA | ORIENTATION | PRESSURE
 
-# 锚点窗口参数
 ANCHOR_SIZE = 4
 ANCHOR_MARGIN = 8
-ANCHOR_ALPHA = 1  # alpha 为 0 时命中穿透，取最小可见值
+ANCHOR_ALPHA = 1  # 透明度为零会让锚点窗口失去命中。
 
-# 锚点接触点 id=1，操作点 id=2（id 必须是小整数，大值会被合成设备整帧拒绝）
 ANCHOR_POINTER_ID = 1
 CONTACT_POINTER_ID = 2
 
-HOLD_KEEPALIVE_SECONDS = 0.1  # 按住期间无新命令时的保活注入间隔；超过约 400ms 不提交新帧会被系统回收接触点
-HOLD_TIMEOUT_SECONDS = 5  # 按住超过该秒数无新命令则自动释放，避免任务暂停时残留按住状态
+HOLD_KEEPALIVE_SECONDS = 0.1  # 系统可能回收长时间未更新的接触点。
+HOLD_TIMEOUT_SECONDS = 5
+WORKER_TIMEOUT_SECONDS = 3
 
-# 窗口样式
 WS_POPUP = 0x80000000
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOOLWINDOW = 0x00000080
@@ -79,7 +58,6 @@ LWA_ALPHA = 0x00000002
 SW_SHOWNOACTIVATE = 4
 COLOR_WINDOW = 5
 
-# 锚点窗口 WndProc 需要消费的指针消息（返回 0，否则主指针被提升为鼠标事件）
 WM_NCHITTEST = 0x0084
 WM_MOUSEACTIVATE = 0x0021
 WM_POINTERACTIVATE = 0x024B
@@ -101,19 +79,14 @@ PA_NOACTIVATE = 3
 
 PM_REMOVE = 0x0001
 
-# 系统指标索引
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
 
-# DPI：注入坐标必须用物理像素
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 
 
-# ---------------------------------------------------------------------------
-# ctypes 结构定义
-# ---------------------------------------------------------------------------
 class _POINT(ctypes.Structure):
     _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
@@ -157,7 +130,6 @@ class _POINTER_TOUCH_INFO(ctypes.Structure):
 
 
 class _POINTER_TYPE_INFO(ctypes.Structure):
-    # C 里 type 后面是匿名 union，这里只用 PT_TOUCH，touchInfo 的对齐偏移与 union 一致
     _fields_ = [
         ("type", wintypes.UINT),
         ("touchInfo", _POINTER_TOUCH_INFO),
@@ -197,22 +169,8 @@ class _WNDCLASSEXW(ctypes.Structure):
     ]
 
 
-# ---------------------------------------------------------------------------
-# API 声明（显式声明 restype/argtypes，避免 64 位句柄/指针被截断）
-# ---------------------------------------------------------------------------
-# use_last_error=True：保住 GetLastError，ctypes.get_last_error() 才能取到 API 真实错误码
 _user32 = ctypes.WinDLL('user32', use_last_error=True)
 _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-
-_user32.CreateSyntheticPointerDevice.restype = wintypes.HANDLE
-_user32.CreateSyntheticPointerDevice.argtypes = [wintypes.UINT, wintypes.ULONG, wintypes.UINT]
-
-_user32.InjectSyntheticPointerInput.restype = wintypes.BOOL
-_user32.InjectSyntheticPointerInput.argtypes = [wintypes.HANDLE,
-                                                ctypes.POINTER(_POINTER_TYPE_INFO), wintypes.UINT]
-
-_user32.DestroySyntheticPointerDevice.restype = None
-_user32.DestroySyntheticPointerDevice.argtypes = [wintypes.HANDLE]
 
 _user32.DefWindowProcW.restype = ctypes.c_ssize_t
 _user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
@@ -249,16 +207,28 @@ _user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
 _user32.GetSystemMetrics.restype = ctypes.c_int
 _user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 
-_user32.SetThreadDpiAwarenessContext.restype = wintypes.BOOL
-_user32.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
-
 _kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 
 
+def _bind_touch_apis():
+    try:
+        _user32.CreateSyntheticPointerDevice.restype = wintypes.HANDLE
+        _user32.CreateSyntheticPointerDevice.argtypes = [wintypes.UINT, wintypes.ULONG, wintypes.UINT]
+        _user32.InjectSyntheticPointerInput.restype = wintypes.BOOL
+        _user32.InjectSyntheticPointerInput.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(_POINTER_TYPE_INFO), wintypes.UINT,
+        ]
+        _user32.DestroySyntheticPointerDevice.restype = None
+        _user32.DestroySyntheticPointerDevice.argtypes = [wintypes.HANDLE]
+        _user32.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+        _user32.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+    except AttributeError as exc:
+        raise SyntheticTouchError(tr("合成触控需要 Windows 10 1809 或更高版本")) from exc
+
+
 @_WNDPROC
 def _anchor_wnd_proc(hwnd, msg, wparam, lparam):
-    # 消费指针消息返回 0，阻止主指针被提升为鼠标事件
     if msg in _POINTER_MSGS:
         return 0
     if msg == WM_NCHITTEST:
@@ -278,17 +248,20 @@ def _pump_messages():
 
 
 def _to_inject_coord(x, y):
-    """把屏幕绝对坐标转为 ptPixelLocation 期望的虚拟屏幕左上角相对坐标。"""
+    """ptPixelLocation 相对虚拟屏幕原点，WindowFromPoint 和 ScreenToClient 使用屏幕绝对坐标。"""
     return x - _user32.GetSystemMetrics(SM_XVIRTUALSCREEN), y - _user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
 
 
+def _to_screen_coord(x, y):
+    return x + _user32.GetSystemMetrics(SM_XVIRTUALSCREEN), y + _user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+
+
 def _bring_to_front(hwnd):
-    """把窗口提到 Z 序最上层。SetForegroundWindow 受前台锁限制可能失败，用 topmost 切换兜底。"""
     if not hwnd:
         return
     try:
         if win32gui.GetForegroundWindow() == hwnd:
-            return  # 已在前台，跳过后续置前流程
+            return
         if win32gui.IsIconic(hwnd):
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
@@ -305,42 +278,44 @@ def _bring_to_front(hwnd):
         logger.warning(f'bring to front failed: {e}')
 
 
+class SyntheticTouchError(RuntimeError):
+    """输入失败或结果不明。框架忽略交互方法的返回值，必须让异常传到任务层。"""
+
+
+@dataclass(slots=True, eq=False)
 class _Command:
-    """一条注入命令：down / move / up。"""
-
-    __slots__ = ("action", "x", "y", "done")
-
-    def __init__(self, action, x=0, y=0):
-        self.action = action
-        self.x = x
-        self.y = y
-        self.done = threading.Event()
+    action: str
+    x: int = 0
+    y: int = 0
+    hwnd: int = 0
+    press: "_Command | None" = None
+    deadline: float = float("inf")
+    error: str | None = None
+    done: threading.Event = field(default_factory=threading.Event)
 
 
 class SyntheticTouch(BaseInteraction):
-    """合成触控指针交互后端，仅实现鼠标/触控，键盘一律 no-op。"""
-
-    CLICK_JITTER = 3  # 点击坐标抖动幅度（像素）
+    CLICK_JITTER = 3
 
     def __init__(self, capture, hwnd_window):
         super().__init__(capture)
         self.hwnd_window = hwnd_window
-        self._queue = queue.Queue()
-        self._stop_event = threading.Event()
+        self._condition = threading.Condition()
+        self._queue: deque[_Command] = deque()
         self._worker = None
         self._ready = False
-        self._setup_failed = False
-        # 以下字段仅 worker 线程访问
+        self._closed = False
+        self._failure = None
+        # 过期的抬起命令不得释放下一次手势。
+        self._gesture = threading.local()
         self._device = None
         self._anchor_hwnd = None
         self._class_name = None
         self._anchor_inject_pos = (0, 0)
-        self._holding = False
+        self._press: _Command | None = None
+        self._anchor_down = False
         self._contact_pos = (0, 0)
 
-    # ------------------------------------------------------------------
-    # 框架接口
-    # ------------------------------------------------------------------
     def should_capture(self):
         return True
 
@@ -355,36 +330,43 @@ class SyntheticTouch(BaseInteraction):
         jy = y + random.randint(-self.CLICK_JITTER, self.CLICK_JITTER)
         if not self.mouse_down(jx, jy, name=name):
             return
-        time.sleep(max(down_time, 0.05) + random.uniform(0, 0.02))  # 按住时长微随机，避免固定时长指纹
-        self.mouse_up()
+        try:
+            time.sleep(max(down_time, 0.05) + random.uniform(0, 0.02))
+        finally:
+            self.mouse_up()
 
     def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
         if not self.mouse_down(from_x, from_y):
             return
-        # duration 单位是毫秒。步数=duration/100、每步 10ms，与框架 pynput/post_message 同口径，
-        # 实际耗时约为 duration 的 1/10，即所有滑动手势偏快。
-        steps = max(1, int(duration / 100))
-        for i in range(1, steps + 1):
-            x = round(from_x + (to_x - from_x) * i / steps)
-            y = round(from_y + (to_y - from_y) * i / steps)
-            self.move(x, y)
-            time.sleep(0.01)
-        self.mouse_up()
+        try:
+            steps = max(1, int(duration / 100))
+            for i in range(1, steps + 1):
+                x = round(from_x + (to_x - from_x) * i / steps)
+                y = round(from_y + (to_y - from_y) * i / steps)
+                self.move(x, y)
+                time.sleep(0.01)
+        finally:
+            self.mouse_up()
         if settle_time > 0:
             time.sleep(settle_time)
 
     def scroll(self, x, y, scroll_amount):
-        # 触控拖动近似滚轮：滚轮向上（scroll_amount>0）等效手指向下拖
         if scroll_amount == 0:
             return
         direction = 1 if scroll_amount > 0 else -1
         distance = 200
-        self.swipe(x, y, x, y + direction * distance, duration=300)  # swipe 的 duration 单位是毫秒
+        self.swipe(x, y, x, y + direction * distance, duration=300)
 
     def move(self, x, y):
-        if not self._holding or x == -1 or y == -1:
+        press = getattr(self._gesture, "press", None)
+        if press is None or x == -1 or y == -1:
             return
-        self._submit(_Command("move", *self._to_screen_inject(x, y)))
+        cmd = _Command("move", *self._to_screen_inject(x, y), press=press)
+        try:
+            self._submit(cmd)
+        except SyntheticTouchError:
+            self._gesture.press = None
+            raise
 
     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
         if key != "left":
@@ -393,25 +375,22 @@ class SyntheticTouch(BaseInteraction):
         if x == -1 or y == -1:
             logger.warning('SyntheticTouch requires explicit coordinates, ignored mouse_down without position')
             return False
-        if not self._ensure_worker():
-            return False
-        if self._holding:
-            # 已按住时重复按下：先抬掉旧接触点，同一 pointerId 重复 DOWN 会被系统拒绝
-            self._submit(_Command("up"))
-        _bring_to_front(self.hwnd_window.hwnd if self.hwnd_window else 0)
-        self._submit(_Command("down", *self._to_screen_inject(x, y)))
-        self._holding = True
+        hwnd = getattr(self.hwnd_window, "hwnd", 0)
+        if not hwnd or win32gui.GetForegroundWindow() != hwnd:
+            raise SyntheticTouchError(tr("游戏窗口不可用或不在前台，已停止触控"))
+        self._ensure_worker()
+        cmd = _Command("down", *self._to_screen_inject(x, y), hwnd=hwnd)
+        self._submit(cmd)
+        self._gesture.press = cmd
         return True
 
     def mouse_up(self, key="left"):
-        if key != "left":
+        press = getattr(self._gesture, "press", None)
+        if key != "left" or press is None:
             return
-        if not self._holding:
-            return
-        self._submit(_Command("up"))
-        self._holding = False
+        self._gesture.press = None
+        self._submit(_Command("up", press=press))
 
-    # 键盘未实现，一律 no-op 并告警
     def send_key(self, key, down_time=0.02):
         logger.warning(f'SyntheticTouch does not support keyboard, ignored key={key}')
 
@@ -428,120 +407,149 @@ class SyntheticTouch(BaseInteraction):
         logger.warning('SyntheticTouch does not support keyboard, ignored back')
 
     def on_run(self):
-        if self.hwnd_window and getattr(self.hwnd_window, 'hwnd', 0):
+        if not self._closed and self.hwnd_window and getattr(self.hwnd_window, 'hwnd', 0):
             _bring_to_front(self.hwnd_window.hwnd)
 
     def on_destroy(self):
-        if self._holding:
-            self._submit(_Command("up"))  # 销毁前补发 UP，游戏侧收到配对的抬起
-            self._holding = False
-        self._stop_event.set()
-        if self._worker is not None:
-            self._worker.join(timeout=2)
+        with self._condition:
+            self._closed = True
+            self._abort_locked(tr("触控设备已关闭"))
+            worker = self._worker
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=2)
+            if worker.is_alive():
+                logger.warning("触控线程仍在退出，已禁止后续输入")
 
-    # ------------------------------------------------------------------
-    # 内部
-    # ------------------------------------------------------------------
     def _to_screen_inject(self, x, y):
-        """把画面相对坐标转为注入坐标（屏幕绝对坐标减虚拟屏幕原点）。"""
         abs_x, abs_y = self.capture.get_abs_cords(x, y) if x != -1 and y != -1 else (0, 0)
-        # get_abs_cords 可能返回浮点（OCR/模板中心点、DPI 缩放换算），而 _POINT/_RECT
-        # 字段是 LONG，赋浮点会抛 TypeError，这里统一取整
         return _to_inject_coord(int(round(abs_x)), int(round(abs_y)))
 
+    def _abort_locked(self, reason):
+        self._failure = self._failure or reason
+        self._ready = False
+        while self._queue:
+            cmd = self._queue.popleft()
+            cmd.error = self._failure
+            cmd.done.set()
+        self._condition.notify_all()
+
     def _submit(self, cmd):
-        if not self._ready or self._worker is None or not self._worker.is_alive():
-            logger.warning(f'SyntheticTouch worker not ready, drop {cmd.action} command')
-            return
-        self._queue.put(cmd)
-        if not cmd.done.wait(timeout=3):
-            logger.warning(f'SyntheticTouch {cmd.action} timed out after 3s, worker may be stuck')
+        with self._condition:
+            if not self._ready or self._worker is None or not self._worker.is_alive():
+                raise SyntheticTouchError(self._failure or tr("触控线程不可用"))
+            cmd.deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
+            self._queue.append(cmd)
+            self._condition.notify_all()
+        try:
+            if not cmd.done.wait(timeout=WORKER_TIMEOUT_SECONDS):
+                with self._condition:
+                    if not cmd.done.is_set():
+                        self._abort_locked(tr("触控 {action} 超时，已取消后续输入", action=cmd.action))
+        except BaseException:
+            with self._condition:
+                self._abort_locked(tr("触控请求被中断"))
+            raise
+        if cmd.error:
+            raise SyntheticTouchError(cmd.error)
 
     def _ensure_worker(self):
-        if self._ready:
-            return True
-        if self._setup_failed:
-            return False
-        try:
-            _ = _user32.CreateSyntheticPointerDevice
-            _ = _user32.InjectSyntheticPointerInput
-            _ = _user32.DestroySyntheticPointerDevice
-        except AttributeError:
-            logger.error('synthetic pointer injection unavailable, Windows 10 1809+ required')
-            self._setup_failed = True
-            return False
-        self._worker = threading.Thread(target=self._worker_main, name="synthetic-touch", daemon=True)
-        self._worker.start()
-        # 等待 worker 完成初始化（最多 3 秒）
-        deadline = time.monotonic() + 3
-        while not self._ready and not self._setup_failed and time.monotonic() < deadline:
-            time.sleep(0.01)
-        return self._ready
+        with self._condition:
+            if self._closed:
+                raise SyntheticTouchError(tr("触控设备已关闭"))
+            if self._worker is None or not self._worker.is_alive():
+                self._ready = False
+                self._failure = None
+                worker = threading.Thread(target=self._worker_main, name="synthetic-touch", daemon=True)
+                try:
+                    worker.start()
+                except RuntimeError as exc:
+                    raise SyntheticTouchError(tr("无法启动触控线程: {error}", error=exc)) from exc
+                self._worker = worker
+            worker = self._worker
+            if not self._condition.wait_for(
+                lambda: self._ready or self._failure is not None or self._worker is not worker,
+                timeout=WORKER_TIMEOUT_SECONDS,
+            ):
+                self._abort_locked(tr("触控设备初始化超时"))
+            if not self._ready or self._worker is not worker:
+                raise SyntheticTouchError(self._failure or tr("触控线程已更换"))
 
     def _worker_main(self):
-        try:
-            _user32.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-        except Exception as e:
-            logger.warning(f'SetThreadDpiAwarenessContext failed: {e}')
+        failure = None
         try:
             self._setup_device()
-        except Exception as e:
-            logger.error('SyntheticTouch setup failed', e)
-            self._setup_failed = True
-            return
-        self._ready = True
-        last_keepalive = time.monotonic()
-        last_command = time.monotonic()
-        try:
-            while not self._stop_event.is_set():
-                _pump_messages()
-                # 阻塞等第一条命令：put 立即唤醒 worker，消除旧 5ms 轮询对注入节奏的抖动；
-                # 空闲时最多等一个保活周期再醒来做保活/超时检查。
-                try:
-                    cmd = self._queue.get(timeout=HOLD_KEEPALIVE_SECONDS)
-                except queue.Empty:
-                    cmd = None
-                if cmd is not None:
-                    self._execute(cmd)
-                    cmd.done.set()
-                    if cmd.action in ("down", "move"):
-                        last_command = last_keepalive = time.monotonic()
-                    # 同一唤醒内排空积压命令，避免一条命令一次阻塞等待的节流。
-                    while True:
-                        try:
-                            cmd = self._queue.get_nowait()
-                        except queue.Empty:
-                            break
-                        self._execute(cmd)
-                        cmd.done.set()
-                        if cmd.action in ("down", "move"):
-                            last_command = last_keepalive = time.monotonic()
-                if self._holding and time.monotonic() - last_command > HOLD_TIMEOUT_SECONDS:
-                    self._release_hold()  # 任务暂停/卡住时自动释放，避免残留按住状态
-                    self._holding = False
-                    continue
-                if self._holding and time.monotonic() - last_keepalive > HOLD_KEEPALIVE_SECONDS:
-                    self._inject_hold_update()
-                    last_keepalive = time.monotonic()
-        except Exception as e:
-            # 不清 _setup_failed：崩溃后 teardown 已收尾，下次 _ensure_worker 可重建 worker
-            logger.error('SyntheticTouch worker crashed', e)
+            with self._condition:
+                if self._failure:
+                    return
+                self._ready = True
+                self._condition.notify_all()
+            self._process_commands()
+        except Exception as exc:
+            failure = tr("合成触控失败: {error}", error=exc)
+            logger.error(failure)
         finally:
-            self._ready = False
-            self._teardown_device()
+            with self._condition:
+                self._abort_locked(failure or tr("触控线程已停止"))
+            try:
+                self._release_hold()
+            except Exception as exc:
+                logger.warning(f"触控释放失败: {exc}")
+            finally:
+                self._teardown_device()
+
+    def _process_commands(self):
+        last_command = time.monotonic()
+        while True:
+            _pump_messages()
+            with self._condition:
+                self._condition.wait_for(
+                    lambda: bool(self._queue) or self._failure is not None,
+                    timeout=HOLD_KEEPALIVE_SECONDS,
+                )
+                if self._failure:
+                    return
+                cmd = self._queue[0] if self._queue else None
+            if cmd is None:
+                if self._press is not None:
+                    if time.monotonic() - last_command >= HOLD_TIMEOUT_SECONDS:
+                        self._release_hold()
+                    else:
+                        self._inject_hold_update()
+                continue
+
+            # 等待方需要获取锁才能超时或取消，Win32 调用期间命令仍留在队首。
+            self._check_pending(cmd)
+            self._execute(cmd)
+            with self._condition:
+                if self._failure:
+                    return
+                self._check_pending(cmd)
+                if cmd.action in ("down", "move") and not cmd.error:
+                    last_command = time.monotonic()
+                self._queue.popleft()
+                cmd.done.set()
+
+    def _check_pending(self, cmd):
+        if self._failure:
+            raise SyntheticTouchError(self._failure)
+        if time.monotonic() >= cmd.deadline:
+            raise SyntheticTouchError(tr("触控 {action} 已过期", action=cmd.action))
 
     def _setup_device(self):
-        # 锚点窗口放在主屏四角之一，避开目标窗口
+        _bind_touch_apis()
+        if not _user32.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2):
+            raise SyntheticTouchError(tr("无法确认触控线程的 DPI 坐标系"))
         ox, oy = self._choose_anchor_origin()
-        self._class_name = f"PySyntheticTouch_{id(self)}"
+        class_name = f"PySyntheticTouch_{id(self)}"
         wc = _WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
         wc.lpfnWndProc = _anchor_wnd_proc
         wc.hInstance = _kernel32.GetModuleHandleW(None)
         wc.hbrBackground = COLOR_WINDOW + 1
-        wc.lpszClassName = self._class_name
+        wc.lpszClassName = class_name
         if _user32.RegisterClassExW(ctypes.byref(wc)) == 0:
             raise RuntimeError(f'RegisterClassExW failed: {ctypes.get_last_error()}')
+        self._class_name = class_name
 
         self._anchor_hwnd = _user32.CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
@@ -551,7 +559,8 @@ class SyntheticTouch(BaseInteraction):
         if not self._anchor_hwnd:
             raise RuntimeError(f'CreateWindowExW failed: {ctypes.get_last_error()}')
 
-        _user32.SetLayeredWindowAttributes(self._anchor_hwnd, 0, ANCHOR_ALPHA, LWA_ALPHA)
+        if not _user32.SetLayeredWindowAttributes(self._anchor_hwnd, 0, ANCHOR_ALPHA, LWA_ALPHA):
+            raise RuntimeError(f'SetLayeredWindowAttributes failed: {ctypes.get_last_error()}')
         _user32.ShowWindow(self._anchor_hwnd, SW_SHOWNOACTIVATE)
         self._anchor_inject_pos = _to_inject_coord(ox + ANCHOR_SIZE // 2, oy + ANCHOR_SIZE // 2)
         _pump_messages()
@@ -562,18 +571,21 @@ class SyntheticTouch(BaseInteraction):
         logger.info(f'SyntheticTouch ready, anchor at {self._anchor_inject_pos}')
 
     def _teardown_device(self):
-        if self._device:
-            _user32.DestroySyntheticPointerDevice(self._device)
-            self._device = None
-        if self._anchor_hwnd:
-            _user32.DestroyWindow(self._anchor_hwnd)
-            self._anchor_hwnd = None
-        if self._class_name:
-            _user32.UnregisterClassW(self._class_name, _kernel32.GetModuleHandleW(None))
-            self._class_name = None
+        device, self._device = self._device, None
+        hwnd, self._anchor_hwnd = self._anchor_hwnd, None
+        name, self._class_name = self._class_name, None
+        try:
+            if device:
+                _user32.DestroySyntheticPointerDevice(device)
+        finally:
+            try:
+                if hwnd and not _user32.DestroyWindow(hwnd):
+                    logger.warning(f'DestroyWindow failed: {ctypes.get_last_error()}')
+            finally:
+                if name and not _user32.UnregisterClassW(name, _kernel32.GetModuleHandleW(None)):
+                    logger.warning(f'UnregisterClassW failed: {ctypes.get_last_error()}')
 
     def _choose_anchor_origin(self):
-        # 主屏四角（非负坐标），避开目标窗口矩形
         width = _user32.GetSystemMetrics(SM_CXSCREEN)
         height = _user32.GetSystemMetrics(SM_CYSCREEN)
         candidates = [
@@ -613,39 +625,72 @@ class SyntheticTouch(BaseInteraction):
     def _inject_frame(self, touches):
         arr = (_POINTER_TYPE_INFO * len(touches))(*touches)
         if not _user32.InjectSyntheticPointerInput(self._device, arr, len(touches)):
-            logger.warning(f'InjectSyntheticPointerInput failed: {ctypes.get_last_error()}')
+            raise SyntheticTouchError(f'InjectSyntheticPointerInput failed: {ctypes.get_last_error()}')
+
+    def _send_contact(self, press, x, y, flags):
+        self._inject_frame([
+            self._make_touch_info(ANCHOR_POINTER_ID, *self._anchor_inject_pos, FLAG_UPDATE),
+            self._make_touch_info(CONTACT_POINTER_ID, x, y, flags),
+        ])
+        # 系统已接受此帧，先记录释放所需状态，再处理可能失败的窗口消息。
+        self._press = press
+        self._contact_pos = (x, y)
         _pump_messages()
+
+    def _check_target(self, hwnd, x, y):
+        if (not hwnd or hwnd != getattr(self.hwnd_window, "hwnd", 0)
+                or not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd)
+                or win32gui.IsIconic(hwnd) or win32gui.GetForegroundWindow() != hwnd):
+            raise SyntheticTouchError(tr("游戏窗口已切换或不在前台"))
+        point = _to_screen_coord(x, y)
+        hit = win32gui.WindowFromPoint(point)
+        if not hit or (hit != hwnd and not win32gui.IsChild(hwnd, hit)):
+            raise SyntheticTouchError(tr("触控位置被其他窗口遮挡"))
+        cx, cy = win32gui.ScreenToClient(hwnd, point)
+        left, top, right, bottom = win32gui.GetClientRect(hwnd)
+        if not (left <= cx < right and top <= cy < bottom):
+            raise SyntheticTouchError(tr("触控位置超出游戏客户区"))
 
     def _execute(self, cmd):
         ax, ay = self._anchor_inject_pos
         if cmd.action == "down":
-            # 帧1：锚点单独按下，占住主指针身份
+            if self._press is not None:
+                self._release_hold()
+            self._check_target(cmd.hwnd, cmd.x, cmd.y)
+            if not self._anchor_hwnd or win32gui.WindowFromPoint(_to_screen_coord(ax, ay)) != self._anchor_hwnd:
+                raise SyntheticTouchError(tr("触控锚点窗口不可用或被遮挡"))
+            self._check_pending(cmd)
             self._inject_frame([self._make_touch_info(ANCHOR_POINTER_ID, ax, ay, FLAG_DOWN)])
-            # 帧2：锚点保持 + 操作点按下（操作点作为第二接触点，不是主指针）
-            self._inject_frame([
-                self._make_touch_info(ANCHOR_POINTER_ID, ax, ay, FLAG_UPDATE),
-                self._make_touch_info(CONTACT_POINTER_ID, cmd.x, cmd.y, FLAG_DOWN),
-            ])
-            self._contact_pos = (cmd.x, cmd.y)
+            self._anchor_down = True
+            _pump_messages()
+            self._check_target(cmd.hwnd, cmd.x, cmd.y)
+            self._check_pending(cmd)
+            self._send_contact(cmd, cmd.x, cmd.y, FLAG_DOWN)
+        elif self._press is None or cmd.press is not self._press:
+            cmd.error = tr("触控手势已结束")
         elif cmd.action == "move":
-            self._contact_pos = (cmd.x, cmd.y)
-            self._inject_frame([
-                self._make_touch_info(ANCHOR_POINTER_ID, ax, ay, FLAG_UPDATE),
-                self._make_touch_info(CONTACT_POINTER_ID, cmd.x, cmd.y, FLAG_UPDATE),
-            ])
+            self._check_target(self._press.hwnd, cmd.x, cmd.y)
+            self._check_pending(cmd)
+            self._send_contact(self._press, cmd.x, cmd.y, FLAG_UPDATE)
         elif cmd.action == "up":
             self._release_hold()
 
     def _release_hold(self):
-        ax, ay = self._anchor_inject_pos
-        cx, cy = self._contact_pos
-        self._inject_frame([self._make_touch_info(CONTACT_POINTER_ID, cx, cy, FLAG_UP)])
-        self._inject_frame([self._make_touch_info(ANCHOR_POINTER_ID, ax, ay, FLAG_UP)])
+        try:
+            if self._press is not None:
+                self._press = None
+                self._inject_frame([self._make_touch_info(CONTACT_POINTER_ID, *self._contact_pos, FLAG_UP)])
+                _pump_messages()
+        finally:
+            if self._anchor_down:
+                self._anchor_down = False
+                self._inject_frame([self._make_touch_info(ANCHOR_POINTER_ID, *self._anchor_inject_pos, FLAG_UP)])
+                _pump_messages()
 
     def _inject_hold_update(self):
-        ax, ay = self._anchor_inject_pos
-        cx, cy = self._contact_pos
-        self._inject_frame([
-            self._make_touch_info(ANCHOR_POINTER_ID, ax, ay, FLAG_UPDATE),
-            self._make_touch_info(CONTACT_POINTER_ID, cx, cy, FLAG_UPDATE),
-        ])
+        if self._press is None:
+            return
+        self._check_target(self._press.hwnd, *self._contact_pos)
+        if self._failure:
+            return
+        self._send_contact(self._press, *self._contact_pos, FLAG_UPDATE)

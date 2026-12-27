@@ -209,21 +209,23 @@ class HarvestTask(NikkeBaseTask):
     def _pass_panel_opened(self):
         return bool(self.ocr(box=self._pass_tab_box(), match=list(self._PASS_TAB_PATTERNS)))
 
-    def _swipe_pass_page(self):  # 点击 PASS 徽章先按住 0.5 秒，再沿 x 轴加速向左滑动（flick 手感），切换当前显示的 PASS。
-        icon = self._find_pass_icon()  # 切换图标与横幅同高中心：用它取拖拽的垂直位置。
-        if icon is None:  # 图标缺失说明当前不是多 PASS 布局，翻页无意义。
-            raise WaitFailedException("未找到 PASS 切换图标，无法翻页")  # 抛异常交由 try_step 恢复回大厅重试。
-        area = self.get_box_by_name("box_pass_area")  # 拖拽起点的水平位置仍取 box_pass_area 中心（实测该落点能触发翻页）。
-        x1 = area.x + area.width // 2  # 滑动起点：横幅点击区水平中心。
-        y = icon.y + icon.height // 2  # 滑动垂直位置：切换图标中心（即横幅中心）。
-        x2 = int(self.width * 0.5)  # 滑动终点：向左滑动约半个屏宽完成翻页。
-        self.mouse_down(x1, y)  # 在徽章处按下鼠标不松开。
-        for i in range(1, self._PASS_FLICK_STEPS + 1):  # 平方加速曲线插值拖动：起始慢、越滑越快，模拟真实翻页 flick 手感（框架 swipe 为匀速线性插值，无法模拟）。
-            progress = (i / self._PASS_FLICK_STEPS) ** 3  # 加速进度（ease-in），终点达到最高速度。
-            self.move(round(x1 + (x2 - x1) * progress), y)  # 按加速曲线移动鼠标。
-            self.sleep(self._PASS_FLICK_STEP_SLEEP)  # 每步 10ms 停顿。
-        self.mouse_up()  # 终点以最高速度松开，完成翻页。
-        self.sleep(1.8)  # 等待翻页动画停稳，再让上层重新检测红点（避免动画中间帧误判导致连滑）。
+    def _swipe_pass_page(self):
+        icon = self._find_pass_icon()
+        if icon is None:
+            raise WaitFailedException("未找到 PASS 切换图标，无法翻页")
+        area = self.get_box_by_name("box_pass_area")
+        x1 = area.x + area.width // 2
+        y = icon.y + icon.height // 2
+        x2 = int(self.width * 0.5)
+        self.mouse_down(x1, y)
+        try:
+            for i in range(1, self._PASS_FLICK_STEPS + 1):
+                progress = (i / self._PASS_FLICK_STEPS) ** 3
+                self.move(round(x1 + (x2 - x1) * progress), y)
+                self.sleep(self._PASS_FLICK_STEP_SLEEP)
+        finally:
+            self.mouse_up()
+        self.sleep(1.8)
 
     def _claim_pass_modal(self):
         claim_box = self.get_box_by_name("box_pass_reward_claim_feature")

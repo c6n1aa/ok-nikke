@@ -6,7 +6,7 @@ from unittest.mock import PropertyMock, patch
 
 import numpy as np
 from ok.feature.Box import Box
-from ok.task.exceptions import WaitFailedException
+from ok.task.exceptions import TaskDisabledException, WaitFailedException
 from ok.test.TaskTestCase import TaskTestCase
 
 from src.game_time import GAME_TZ
@@ -386,6 +386,23 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertEqual((100, 112), move_mock.call_args_list[-1].args)
         self.assertEqual(40, move_mock.call_args_list[0].args[0])
         up_mock.assert_called_once()
+
+    def test_swipe_pass_page_releases_on_task_stop(self):
+        with (
+            patch.object(self.task, "get_box_by_name", return_value=_fake_box("box_pass_area", 20, 60, 40, 20)),
+            patch.object(self.task, "_find_pass_icon", return_value=_fake_box("pass_switch", 30, 100, 30, 24)),
+            patch.object(HarvestTask, "width", new_callable=PropertyMock, return_value=200),
+            patch.object(self.task, "mouse_down") as down,
+            patch.object(self.task, "move") as move,
+            patch.object(self.task, "sleep", side_effect=[TaskDisabledException]) as sleep,
+            patch.object(self.task, "mouse_up") as up,
+        ):
+            with self.assertRaises(TaskDisabledException):
+                self.task._swipe_pass_page()
+        down.assert_called_once_with(40, 112)
+        move.assert_called_once_with(40, 112)
+        sleep.assert_called_once_with(self.task._PASS_FLICK_STEP_SLEEP)
+        up.assert_called_once_with()
 
     def test_swipe_pass_page_raises_without_switch_icon(self):
         with patch.object(self.task, "_find_pass_icon", return_value=None), \
