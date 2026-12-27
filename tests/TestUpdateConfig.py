@@ -1,13 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# 仅本测试文件：mock 出来的 find_one/load_snapshot 返回值已知非空，直接取属性；src/ 仍由这两条规则把关。
-"""src/update_config.py 与「关于/更新」页补丁的单元测试。
-
-不联网、不创建窗口：只测配置读写、命令拼装、tag 解析、版本比较、补丁接线与版本变更消费。
-真实「检查更新」链路（子进程 + 随包 git）见 dev_tools/smoke_update_card.py。
-
-注意：TestAboutUpdatePatch 会调用 about_update.apply() 永久替换 ok.ui.qt 内的类与函数
-（monkey-patch 无法回滚），因此本文件必须作为独立进程逐个运行（同 run_tests.ps1 / CI 方式）。
-"""
+# pyright: reportOptionalMemberAccess=false
 
 import json
 import os
@@ -15,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -28,7 +21,6 @@ from src.patches import about_update  # noqa: E402
 
 
 class TestUpdateConfigIO(unittest.TestCase):
-
     def test_missing_config_uses_defaults(self):
         with tempfile.TemporaryDirectory() as folder:
             config = update_config.load(folder)
@@ -63,7 +55,6 @@ class TestUpdateConfigIO(unittest.TestCase):
             self.assertEqual(update_config.load(folder)['channel'], 'auto')
 
     def test_invalid_pip_index_is_normalized(self):
-        """旧配置的 pip_index 缺省/非法值归一化为 auto，自定 URL（http 开头）保留。"""
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, update_config.UPDATE_CONFIG_REL)
             os.makedirs(os.path.dirname(path))
@@ -86,7 +77,6 @@ class TestUpdateConfigIO(unittest.TestCase):
         self.assertIn('auto', update_config.PIP_INDEX_VALUES)
 
     def test_custom_channel_is_gone_and_falls_back_to_auto(self):
-        """「自定义 URL」已从「关于」页移除：下拉不再提供，历史配置里的 custom 归一化为 auto。"""
         self.assertNotIn('custom', update_config.CHANNEL_VALUES)
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, update_config.UPDATE_CONFIG_REL)
@@ -106,14 +96,12 @@ class TestUpdateConfigIO(unittest.TestCase):
             self.assertEqual(update_config.load(folder), update_config.DEFAULT_UPDATE_CONFIG)
 
     def test_config_keys_match_update_script(self):
-        """UI 与 update.py 必须共用同一份字段名，否则设置项会被静默忽略。"""
         import update
         self.assertEqual(set(update_config.DEFAULT_UPDATE_CONFIG), set(update.DEFAULT_UPDATE_CONFIG))
         self.assertEqual(update_config.UPDATE_CONFIG_REL, update.UPDATE_CONFIG_REL)
 
 
 class TestCommandsAndParsing(unittest.TestCase):
-
     def test_list_tags_command(self):
         command = update_config.build_list_tags_command('X:\\pkg')
         self.assertIn('--list-tags', command)
@@ -214,7 +202,6 @@ class TestUpdateSourceChanges(unittest.TestCase):
 
 
 class TestVersionCompare(unittest.TestCase):
-
     def test_compare_and_ordering(self):
         self.assertEqual(update_config.compare('v0.2.0', 'v0.1.2'), 1)
         self.assertEqual(update_config.compare('v0.1.2', 'v0.2.0'), -1)
@@ -233,8 +220,6 @@ class TestVersionCompare(unittest.TestCase):
 
 
 class TestPrereleasePolicy(unittest.TestCase):
-    """只对正式版提示：预发布 tag 不亮导航徽标、不进版本下拉。"""
-
     def test_is_prerelease(self):
         for tag in ('v0.2.0-beta.1', 'v0.2.0-alpha', 'v0.2.0-rc.2', '0.2.0-beta', 'dev', 'nightly'):
             self.assertTrue(update_config.is_prerelease(tag), tag)
@@ -247,11 +232,8 @@ class TestPrereleasePolicy(unittest.TestCase):
         self.assertEqual(update_config.stable_tags([]), [])
 
     def test_newest_stable_update_ignores_prerelease(self):
-        # 只有预发布比当前新 → 不提示
         self.assertIsNone(update_config.newest_stable_update(['v0.2.0-beta.1', 'v0.1.0'], 'v0.1.0'))
-        # 预发布号段更高，也不能顶替正式版作为提示目标
         self.assertEqual(update_config.newest_stable_update(['v0.3.0-alpha', 'v0.2.0'], 'v0.1.0'), 'v0.2.0')
-        # 与当前相同或更旧 → 不提示
         self.assertIsNone(update_config.newest_stable_update(['v0.1.0', 'v0.0.9'], 'v0.1.0'))
 
     def test_newest_prerelease_update_is_hint_only(self):
@@ -261,10 +243,8 @@ class TestPrereleasePolicy(unittest.TestCase):
 
 
 class TestVersionOptions(unittest.TestCase):
-    """版本下拉候选：只列正式版、去掉当前版本、最多 MAX_VERSION_OPTIONS 个。"""
-
     def test_caps_to_recent_stable_versions(self):
-        tags = [f'v0.1.{n}' for n in range(20, 0, -1)]  # v0.1.20 … v0.1.1（新→旧）
+        tags = [f'v0.1.{n}' for n in range(20, 0, -1)]
         options = update_config.selectable_versions(tags, 'v0.1.1')
         self.assertEqual(options, ['v0.1.20', 'v0.1.19', 'v0.1.18', 'v0.1.17', 'v0.1.16'])
         self.assertEqual(len(options), update_config.MAX_VERSION_OPTIONS)
@@ -279,7 +259,6 @@ class TestVersionOptions(unittest.TestCase):
         self.assertEqual(update_config.selectable_versions(tags, 'v0.1.0'), ['v0.1.9'])
 
     def test_keeps_current_when_it_is_the_only_stable(self):
-        # 只有当前版本这一个正式 tag 时不能清空下拉，否则用户看不到任何版本
         self.assertEqual(update_config.selectable_versions(['v0.1.0'], 'v0.1.0'), ['v0.1.0'])
 
     def test_empty_inputs(self):
@@ -289,8 +268,6 @@ class TestVersionOptions(unittest.TestCase):
 
 
 class TestUpdateFailureRecord(unittest.TestCase):
-    """上次更新失败的记录（update.py 落盘 → 「关于」页回显）。"""
-
     def test_missing_broken_or_reasonless_record_returns_none(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertIsNone(update_config.read_update_failure(folder))
@@ -300,7 +277,7 @@ class TestUpdateFailureRecord(unittest.TestCase):
                 f.write('{not json')
             self.assertIsNone(update_config.read_update_failure(folder))
             with open(path, 'w', encoding='utf-8') as f:
-                json.dump({'target': 'v1.0.0'}, f)  # 缺 reason，视为无记录
+                json.dump({'target': 'v1.0.0'}, f)
             self.assertIsNone(update_config.read_update_failure(folder))
 
     def test_reads_target_and_reason(self):
@@ -315,8 +292,11 @@ class TestUpdateFailureRecord(unittest.TestCase):
 
 
 class TestReleaseNotes(unittest.TestCase):
-    """更新说明：本地 changelog/<tag>.md → 卡片纯文本（不联网）。"""
-
+    BILINGUAL = (
+        '\ufeff> 预发布版\r\n### 更新日志\r\n\r\n#### 修复\r\n\r\n- 修复清单显示。\r\n'
+        '### Release Notes\r\n\r\n#### Bug fixes\r\n\r\n- Fixed **shopping lists**.\r\n'
+        '### 下载说明 / Download\r\n- [下载](https://example.org)\r\n'
+    )
     BODY = (
         '### 更新日志\n\n'
         '#### 新增\n'
@@ -340,9 +320,59 @@ class TestReleaseNotes(unittest.TestCase):
         self.assertEqual(update_config.release_notes_text(''), '')
         self.assertEqual(update_config.release_notes_text(None), '')
         self.assertEqual(update_config.release_notes_text('### 更新日志\n\n'), '')
-        # 手写的 changelog/<tag>.md 没有「更新日志」标题，整段都是正文
         self.assertEqual(update_config.release_notes_text('#### 修复\n- 修好了'),
                          '【修复】\n• 修好了')
+
+    def test_picks_one_language_and_removes_release_metadata(self):
+        for locale in ('zh_CN', 'zh_TW'):
+            self.assertEqual(update_config.release_notes_text(self.BILINGUAL, locale), '【修复】\n• 修复清单显示。')
+        for locale in ('en_US', 'ja_JP'):
+            self.assertEqual(update_config.release_notes_text(self.BILINGUAL, locale),
+                             'Bug fixes\n• Fixed shopping lists.')
+        self.assertIn('依赖镜像源', update_config.release_notes_text(self.BODY, 'en_US'))
+        self.assertEqual('• English', update_config.release_notes_text('### 更新日志\n\n### Release Notes\n- English'))
+        self.assertEqual('• 中文', update_config.release_notes_text('### 更新日志\n- 中文\n### Release Notes\n', 'en'))
+
+    def test_plain_headings_keep_spacing_between_sections_only(self):
+        body = '#### New features\n\n\n- Added a list.\n\n#### Bug fixes\n\n- Fixed a typo.'
+        self.assertEqual('New features\n• Added a list.\n\nBug fixes\n• Fixed a typo.',
+                         update_config.release_notes_text(body, 'en_US'))
+
+    def test_source_checkout_finds_latest_local_release_by_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('', update_config.latest_local_release(root))
+            notes = Path(root, update_config.LOCAL_NOTES_DIR)
+            notes.mkdir()
+            for tag in ('v0.4.9', 'v0.4.10', 'v0.4.10-beta.1', 'vNext', 'draft'):
+                (notes / f'{tag}.md').write_text(self.BILINGUAL, encoding='utf-8')
+            self.assertEqual('v0.4.10', update_config.latest_local_release(root))
+            self.assertIn('Fixed shopping lists', update_config.read_release_notes('v0.4.10', root, locale='en_US'))
+            (notes / 'v0.4.10.md').write_bytes(b'\xff\xff')
+            self.assertEqual('', update_config.read_release_notes('v0.4.10', root))
+
+    def test_target_preview_respects_update_source_and_never_uses_custom_urls(self):
+        for channel, expected in (
+            ('github', 'https://raw.githubusercontent.com/c6n1aa/ok-nikke/refs/tags'),
+            ('cnb', 'https://cnb.cool/c6n1aa/ok-nikke/-/git/raw'),
+        ):
+            git_url = update_config.resolve_git_url({'channel': channel})
+            with self.subTest(channel=channel), patch.object(urllib.request, 'urlopen',
+                                                            return_value=BytesIO(self.BILINGUAL.encode())) as get:
+                self.assertIn('修复清单', update_config.fetch_release_notes('v1.2.3', git_url, 'zh_TW'))
+                get.assert_called_once_with(f'{expected}/v1.2.3/changelog/v1.2.3.md', timeout=8)
+        with patch.object(urllib.request, 'urlopen') as get:
+            self.assertEqual('', update_config.fetch_release_notes('v1.0.0', 'https://example.org', 'en'))
+            for tag in ('', '../v1.0', 'v3..3', 'v1.2?token=1', 'v1.2.3\n', 'dev'):
+                self.assertEqual('', update_config.fetch_release_notes(tag, git_url, 'en'))
+            get.assert_not_called()
+
+    def test_target_preview_handles_offline_and_invalid_responses(self):
+        git_url = update_config.resolve_git_url({'channel': 'github'})
+        for data in (b'\xff', b'<html>Login</html>', b'A\x00B', b'x' * (128 * 1024 + 1), b''):
+            with patch.object(urllib.request, 'urlopen', return_value=BytesIO(data)):
+                self.assertEqual('', update_config.fetch_release_notes('v1.2.3', git_url, 'en'))
+        with patch.object(urllib.request, 'urlopen', side_effect=TimeoutError):
+            self.assertEqual('', update_config.fetch_release_notes('v1.2.3', git_url, 'en'))
 
     def test_reads_handwritten_changelog(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -354,7 +384,6 @@ class TestReleaseNotes(unittest.TestCase):
                              '【新增】\n• 更新成功后离线也能看到说明。')
 
     def test_reads_full_release_body_written_by_ci(self):
-        """CNB 镜像里那份是 CI 用生成的 Release 正文写的（含标题与下载说明）。"""
         with tempfile.TemporaryDirectory() as folder:
             notes_dir = os.path.join(folder, update_config.LOCAL_NOTES_DIR)
             os.makedirs(notes_dir)
@@ -374,8 +403,6 @@ class TestReleaseNotes(unittest.TestCase):
 
 
 class TestStartupNotesCard(unittest.TestCase):
-    """「更新成功 vX → vY」卡片正文 = 本地更新说明（没有该文件时正文为空 → 整卡收起）。"""
-
     CHANGE = {'action': 'update', 'from_version': 'v0.2.4', 'to_version': 'v0.2.5'}
 
     def test_content_is_the_local_changelog(self):
@@ -383,12 +410,11 @@ class TestStartupNotesCard(unittest.TestCase):
                 patch.object(about_update.update_config, 'read_release_notes',
                              return_value='【新增】\n• 修好了') as read:
             startup = about_update._get_startup_version_change()
-        read.assert_called_once_with('v0.2.5')
+        read.assert_called_once_with('v0.2.5', locale='zh_CN')
         self.assertEqual('【新增】\n• 修好了', startup.content)
         self.assertEqual(('v0.2.4', 'v0.2.5'), (startup.from_version, startup.to_version))
 
     def test_missing_local_changelog_keeps_content_empty(self):
-        """空正文由 _patch_empty_changelog 把整张卡片收起。"""
         with patch.object(about_update, 'pending_version_change', return_value=self.CHANGE), \
                 patch.object(about_update.update_config, 'read_release_notes', return_value=''):
             startup = about_update._get_startup_version_change()
@@ -402,9 +428,7 @@ class TestStartupNotesCard(unittest.TestCase):
 
 
 class TestStartUpdate(unittest.TestCase):
-
     def test_start_update_opens_a_console(self):
-        """更新子进程必须带 CREATE_NEW_CONSOLE，否则用户看不到任何进度（只有应用消失）。"""
         with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'Popen') as popen, \
                 patch.object(update_config._update, 'update_target_error', return_value='') as check:
             Path(folder, 'update.py').touch()
@@ -431,6 +455,7 @@ class TestStartUpdate(unittest.TestCase):
         card = MagicMock()
         card.current_version = 'dev'
         card._busy = False
+        card._tasks_active.return_value = False
         card.version_combo.currentIndex.return_value = 0
         card.version_combo.currentText.return_value = 'v1.0.0'
         card._update_started.emit.side_effect = lambda target, error: (
@@ -450,6 +475,21 @@ class TestStartUpdate(unittest.TestCase):
             card._selection_changed.assert_called_once()
             self.assertIn('本地修改', card._set_status.call_args.args[0])
 
+    def test_task_start_blocks_version_switch_even_during_confirmation(self):
+        from src.ui import UpdateCard
+
+        for activity in ([True], [False, True]):
+            card = MagicMock(current_version='dev', _busy=False)
+            card.version_combo.currentIndex.return_value = 0
+            card.version_combo.currentText.return_value = 'v1.0.0'
+            card._tasks_active.side_effect = activity
+            with self.subTest(activity=activity), patch.object(UpdateCard, 'MessageBox') as dialog, \
+                    patch.object(UpdateCard.threading, 'Thread') as thread:
+                dialog.return_value.exec.return_value = True
+                UpdateCard.NikkeUpdateCard.update_to_selected_version(card)
+                self.assertEqual(dialog.call_count, len(activity) - 1)
+                thread.assert_not_called()
+
     def test_successful_start_requests_quit_for_both_directions(self):
         from src.ui import UpdateCard
 
@@ -464,7 +504,6 @@ class TestStartUpdate(unittest.TestCase):
 
 
 class TestAboutUpdatePatch(unittest.TestCase):
-
     def test_apply_swaps_framework_update_ui(self):
         import ok.ui.qt.about.AboutTab as about_tab_module
         import ok.ui.qt.MainWindow as main_window_module
@@ -479,18 +518,12 @@ class TestAboutUpdatePatch(unittest.TestCase):
         self.assertIs(about_tab_module.UpdateCard, NikkeUpdateCard)
         self.assertIs(main_window_module.get_startup_version_change,
                       about_update._get_startup_version_change)
-        self.assertIs(about_tab_module.get_startup_version_change,
-                      about_update._get_startup_version_change)
-        # MainWindow 依赖的三个成员必须同名提供，否则导航徽标/自动检查会失效
+        self.assertIsNone(about_tab_module.get_startup_version_change(None))
         for attribute in ('update_available_changed', 'check_started', 'check_for_updates'):
             self.assertTrue(hasattr(NikkeUpdateCard, attribute), attribute)
-        # 启动自检延迟被缩短（框架默认 30 秒），否则用户要等半分钟才看到更新提示
         self.assertEqual(about_update.STARTUP_UPDATE_CHECK_DELAY_MS,
                          main_window_module.update_check_delay_ms())
-        # 更新说明卡片：ChangeLogView 被换成「空则隐藏 + 记得待回填的更新说明卡片」子类
-        self.assertIsNot(about_tab_module.ChangeLogView, original_changelog)
-        self.assertTrue(issubclass(about_tab_module.ChangeLogView, original_changelog))
-        # 发现新版本只弹窗口内 InfoBar，不发系统托盘气泡（配「关于」页红点）
+        self.assertIs(about_tab_module.ChangeLogView, original_changelog)
         self.assertFalse(NikkeUpdateCard.NOTIFY_TRAY_BALLOON)
 
     def test_pending_version_change_consumed_once(self):
@@ -505,7 +538,6 @@ class TestAboutUpdatePatch(unittest.TestCase):
                 change = about_update.pending_version_change(folder)
                 self.assertEqual(change,
                                  {'action': 'update', 'from_version': 'v0.1.2', 'to_version': 'v0.2.0'})
-                # 消费后 prev 文件被删，避免每次启动重复提示
                 self.assertFalse(os.path.exists(os.path.join(folder, 'version.txt.prev')))
                 self.assertEqual(about_update.pending_version_change(folder), change)
             finally:
@@ -521,7 +553,7 @@ class TestAboutUpdatePatch(unittest.TestCase):
             about_update._PENDING_CONSUMED = False
             try:
                 change = about_update.pending_version_change(folder)
-                self.assertEqual(change['action'], 'downgrade')
+                self.assertEqual(change['action'], 'downgrade')  # pyright: ignore[reportOptionalSubscript]
             finally:
                 about_update._PENDING_CONSUMED = original
 
@@ -540,8 +572,6 @@ class TestAboutUpdatePatch(unittest.TestCase):
 
 
 class _FakeProjectCard:
-    """假项目卡片：只记录 url 与是否被摘掉。"""
-
     def __init__(self, url):
         self.url = url
         self.parent_cleared = False
@@ -555,8 +585,6 @@ class _FakeProjectCard:
 
 
 class _FakeGridLayout:
-    """假网格布局：记录 removeWidget/addWidget 的调用。"""
-
     def __init__(self):
         self.removed = []
         self.added = []
@@ -569,8 +597,6 @@ class _FakeGridLayout:
 
 
 class _FakeProjectsGroup:
-    """假「其他项目」卡片：findChild/findChildren 返回预置的假网格与假卡片。"""
-
     def __init__(self, grid, cards):
         self.grid = grid
         self.cards = cards
@@ -583,8 +609,6 @@ class _FakeProjectsGroup:
 
 
 class TestAboutProjectsPrune(unittest.TestCase):
-    """「关于」页「其他项目」卡片只保留 ok-script 与 ok-script 模板项目。"""
-
     KEPT_URL = 'https://github.com/ok-oldking/ok-script'
     TEMPLATE_URL = 'https://github.com/ok-oldking/ok-script-app'
     OTHER_URL = 'https://github.com/ok-oldking/ok-wuthering-waves'
@@ -599,15 +623,14 @@ class TestAboutProjectsPrune(unittest.TestCase):
     def test_keeps_only_ok_script_and_template(self):
         cards, grid = self._prune([self.KEPT_URL, self.TEMPLATE_URL, self.OTHER_URL])
         self.assertEqual([(cards[0], 0, 0), (cards[1], 0, 1)], grid.added)
-        self.assertTrue(cards[2].parent_cleared)  # 其余卡片必须从布局摘掉并销毁，只隐藏会留下空位。
+        self.assertTrue(cards[2].parent_cleared)
         self.assertTrue(cards[2].deleted)
         for card in cards[:2]:
             self.assertFalse(card.parent_cleared)
             self.assertFalse(card.deleted)
-        self.assertEqual(cards, grid.removed)  # 先全部移出，再按保留项重排。
+        self.assertEqual(cards, grid.removed)
 
     def test_kept_cards_are_relaid_out_in_two_columns(self):
-        """框架会过滤掉与当前应用 GitHub 链接相同的项目，重排要补上空位。"""
         cards, grid = self._prune([self.OTHER_URL, self.KEPT_URL, self.TEMPLATE_URL])
         self.assertEqual([(cards[1], 0, 0), (cards[2], 0, 1)], grid.added)
 
@@ -617,8 +640,8 @@ class TestAboutProjectsPrune(unittest.TestCase):
         self.assertFalse(cards[0].deleted)
 
     def test_no_group_or_grid_is_a_no_op(self):
-        about_update._prune_project_cards(SimpleNamespace())  # 框架没建这张卡片。
-        about_update._prune_project_cards(  # 框架换了卡片结构，找不到网格布局。
+        about_update._prune_project_cards(SimpleNamespace())
+        about_update._prune_project_cards(
             SimpleNamespace(group=SimpleNamespace(findChild=lambda _cls: None)))
 
     def test_patch_wraps_about_tab_init(self):
@@ -636,7 +659,7 @@ class TestAboutProjectsPrune(unittest.TestCase):
             tab.__init__({}, None)
         finally:
             about_tab_module.AboutTab.__init__ = saved_init
-        fake_init.assert_called_once()  # 框架原有构建流程照常执行。
+        fake_init.assert_called_once()
         self.assertEqual([cards[0]], [card for card, _, _ in grid.added])
         self.assertTrue(cards[1].deleted)
 

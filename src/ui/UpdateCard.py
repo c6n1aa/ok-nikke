@@ -1,42 +1,61 @@
-"""ok-nikke 自己的「关于 → 应用更新」卡片。
-
-替换框架基于 pyappify 启动器的 UpdateCard（无 launcher 时它只会报「不支持」）。
-对外接口保持与框架卡片一致，这样 MainWindow 的「启动 30 秒自动检查 + 导航徽标」逻辑
-无需改动即可复用：`update_available_changed` / `check_started` / `check_for_updates()`。
-
-所有 git/pip 逻辑都在根目录 update.py 里（唯一实现），本文件只负责界面与线程调度。
-"""
-
 from __future__ import annotations
 
 import os
+import re
 import threading
 
+from ok import og
 from ok.core.events import communicate
 from ok.ui.qt.common.design_system import DesignToken, control_width
 from ok.util.logger import Logger
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, ComboBox, FluentIcon, MessageBox, PrimaryPushButton, PushButton
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import (
+    BodyLabel,
+    ComboBox,
+    FluentIcon,
+    IndeterminateProgressRing,
+    MessageBox,
+    PrimaryPushButton,
+    PushButton,
+)
 
 from src import update_config
+from src.ui.i18n import tr
 
 logger = Logger.get_logger(__name__)
 
-# 更新期间留给应用优雅退出的时间；超时则硬退（update.py 会等本进程真正消失）
 GRACEFUL_EXIT_MS = 3000
 
 
+def update_error(message):
+    if message == f'未找到 {update_config.UPDATE_SCRIPT}':
+        return tr('未找到 {file}', file=update_config.UPDATE_SCRIPT)
+    if message.startswith('退出码 '):
+        return tr('退出码 {code}', code=message.removeprefix('退出码 '))
+    if message.startswith('便携包缺少 ') and message.endswith('，请手动下载完整包'):
+        name = message.removeprefix('便携包缺少 ').removesuffix('，请手动下载完整包')
+        return tr('便携包缺少 {name}，请手动下载完整包', name=name)
+    if match := re.fullmatch(r'旧进程 (\d+) 在 (\d+) 秒内没有退出', message):
+        return tr('旧进程 {pid} 在 {seconds} 秒内没有退出', pid=match[1], seconds=match[2])
+    if match := re.fullmatch(r'下载 (\S+) 失败：(.*)', message, re.DOTALL):
+        return tr('下载 {version} 失败：{reason}', version=match[1], reason=tr(match[2]))
+    if match := re.fullmatch(r'Git 获取版本列表失败 \((-?\d+)\): (.*)', message, re.DOTALL):
+        return tr('Git 获取版本列表失败 ({code}): {reason}', code=match[1], reason=tr(match[2]))
+    if message.startswith('切换代码失败：'):
+        return tr('切换代码失败：{reason}', reason=message.removeprefix('切换代码失败：'))
+    return tr(message)
+
+
 class NikkeUpdateCard(QWidget):
-    """版本选择 + 应用更新源/依赖镜像源切换 + 执行更新。"""
+    """AboutTab 调用 check_for_updates，MainWindow 订阅 check_started 和 update_available_changed。"""
 
     update_available_changed = Signal(bool)
+    notes_target_changed = Signal(str)
     check_started = Signal()
     _tags_loaded = Signal(object)
     _update_started = Signal(str, str)
-    # 发现新版本时的通知范围：只弹窗口内 InfoBar（配「关于」页红点），不发系统托盘气泡
-    # （框架的 MainWindow.show_notification 由 tray 参数决定是否调 notify_system()）
     NOTIFY_TRAY_BALLOON = False
 
     def __init__(self, current_version, pyappify_module=None, parent=None, exit_event=None,
@@ -47,116 +66,133 @@ class NikkeUpdateCard(QWidget):
         self.download_url = download_url
         self.tags = []
         self._busy = False
-        self._notified_version = None  # 已弹过通知的版本，避免自动检查与手动检查重复提示
+        self._notified_version = None
         self.config = update_config.load()
 
         self.channel_combo = ComboBox(self)
-        self.channel_combo.addItems([label for _, label in update_config.CHANNEL_OPTIONS])
-        self.channel_combo.setFixedWidth(control_width())
+        self.pip_combo = ComboBox(self)
+        self.version_combo = ComboBox(self)
+        channels = [tr(label) for _, label in update_config.CHANNEL_OPTIONS]
+        mirrors = [tr(label) for _, label in update_config.PIP_INDEX_OPTIONS]
+        metrics = self.channel_combo.fontMetrics()
+        width = control_width(max(metrics.horizontalAdvance(label) for label in channels + mirrors) + 50)
+        for combo in (self.channel_combo, self.pip_combo, self.version_combo):
+            combo.setFixedWidth(width)
+        self.channel_combo.addItems(channels)
         self.channel_combo.setCurrentIndex(update_config.CHANNEL_VALUES.index(self.config['channel']))
         self.channel_combo.currentIndexChanged.connect(self._channel_changed)
 
-        self.pip_combo = ComboBox(self)
-        self.pip_combo.addItems([label for _, label in update_config.PIP_INDEX_OPTIONS])
-        self.pip_combo.setFixedWidth(control_width())
+        self.pip_combo.addItems(mirrors)
         pip_value = self.config['pip_index']
         pip_index = update_config.PIP_INDEX_VALUES.index(pip_value) if pip_value in update_config.PIP_INDEX_VALUES else 0
         self.pip_combo.setCurrentIndex(pip_index)
         self.pip_combo.currentIndexChanged.connect(self._pip_changed)
 
-        self.version_combo = ComboBox(self)
-        self.version_combo.setFixedWidth(control_width())
         self.version_combo.currentIndexChanged.connect(self._selection_changed)
+        self.version_combo.textActivated.connect(self.notes_target_changed)
 
-        self.check_button = PushButton(FluentIcon.SYNC, '检查更新', self)
+        self.check_button = PushButton(FluentIcon.SYNC, tr('检查更新'), self)
         self.check_button.clicked.connect(self.check_for_updates)
-        self.update_button = PrimaryPushButton(FluentIcon.UPDATE, '更新', self)
+        self.update_button = PrimaryPushButton(FluentIcon.UPDATE, tr('更新'), self)
         self.update_button.clicked.connect(self.update_to_selected_version)
         self.update_button.setEnabled(False)
-        self.release_button = PushButton(FluentIcon.DOWNLOAD, '手动下载', self)
+        self.release_button = PushButton(FluentIcon.DOWNLOAD, tr('手动下载'), self)
         self.release_button.clicked.connect(self._open_download_url)
         self.release_button.setVisible(bool(self.download_url))
 
-        self.current_label = BodyLabel(f'当前版本 {self.current_version or "未知"}', self)
-        self.status_label = BodyLabel('点击「检查更新」获取可用版本', self)
+        self.current_label = BodyLabel(tr('当前版本 {version}', version=self.current_version or tr('未知')), self)
+        self.status_label = BodyLabel(tr('点击「检查更新」获取可用版本'), self)
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.notes_label = BodyLabel('', self)
         self.notes_label.setWordWrap(True)
         self.notes_label.setTextFormat(Qt.TextFormat.PlainText)
         self.notes_label.setVisible(False)
-        # 上次更新失败过（update.py 落盘的记录）：直接显示原因，别让用户「还是旧版本但不知道为什么」
         failure = update_config.read_update_failure()
         if failure:
-            self.status_label.setText(
-                f'上次更新到 {failure["target"] or "目标版本"} 失败：{failure["reason"]}'
-                f'（详见 logs/update.log；可重新点「检查更新」再试）')
+            self.status_label.setText(tr(
+                '上次更新到 {target} 失败：{reason}（详见 logs/update.log；可重新点「检查更新」再试）',
+                target=failure["target"] or tr("目标版本"), reason=update_error(failure["reason"])))
 
-        source_row = QHBoxLayout()
-        source_row.setSpacing(DesignToken.ROW_SPACING)
-        source_row.addWidget(BodyLabel('应用更新源', self))
-        source_row.addWidget(self.channel_combo)
-        source_row.addWidget(BodyLabel('Pip 镜像源', self))
-        source_row.addWidget(self.pip_combo)
-        source_row.addStretch(1)
+        options = QGridLayout()
+        options.setHorizontalSpacing(DesignToken.ROW_SPACING)
+        options.setVerticalSpacing(DesignToken.SECTION_SPACING)
+        options.setColumnStretch(0, 1)
+        self.version_label = BodyLabel(tr('目标版本'), self)
+        for index, (label, combo) in enumerate((
+            (BodyLabel(tr('应用更新源'), self), self.channel_combo),
+            (BodyLabel(tr('Pip 镜像源'), self), self.pip_combo),
+            (self.version_label, self.version_combo),
+        )):
+            combo.setAccessibleName(label.text())
+            options.addWidget(label, index, 0)
+            options.addWidget(combo, index, 1)
 
-        version_row = QHBoxLayout()
-        version_row.setSpacing(DesignToken.ROW_SPACING)
-        version_row.addWidget(BodyLabel('版本', self))
-        version_row.addWidget(self.version_combo)
-        version_row.addWidget(self.status_label, 1)
-        version_row.addWidget(self.release_button)
-        version_row.addWidget(self.check_button)
-        version_row.addWidget(self.update_button)
+        self.progress = IndeterminateProgressRing(self, start=False)
+        self.progress.setFixedSize(20, 20)
+        self.progress.hide()
+        status = QHBoxLayout()
+        status.addWidget(self.progress)
+        status.addWidget(self.status_label, 1)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addStretch(1)
+        actions.addWidget(self.release_button)
+        actions.addWidget(self.check_button)
+        actions.addWidget(self.update_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(DesignToken.SECTION_SPACING)
         layout.addWidget(self.current_label)
-        layout.addLayout(source_row)
-        layout.addLayout(version_row)
+        layout.addLayout(options)
+        layout.addLayout(status)
         layout.addWidget(self.notes_label)
+        layout.addLayout(actions)
 
         self._tags_loaded.connect(self._apply_tags)
         self._update_started.connect(self._on_update_started)
+        self.state = getattr(og.executor, "nikke_ui", None)
+        if self.state is not None:
+            self.state.changed.connect(self._refresh_action)
         self._set_version_controls_visible(False)
         logger.info(f'nikke update card ready, current_version={self.current_version!r}, '
                     f'channel={self.config["channel"]!r}')
-
-    # ------------------------------------------------------------ 对外接口（框架依赖）
 
     def check_for_updates(self):
         if self._busy:
             return
         self.check_started.emit()
         self._set_busy(True)
-        self._set_status('正在检查更新…')
+        self._set_status(tr('正在检查更新…'))
         url = update_config.resolve_git_url(self.config)
         logger.info(f'check updates from {url or "未配置"}')
 
         def run():
-            tags, error = update_config.list_remote_tags()
+            try:
+                tags, error = update_config.list_remote_tags()
+            except Exception as exc:
+                tags, error = [], str(exc) or type(exc).__name__
             self._tags_loaded.emit((tags, error))
 
         threading.Thread(target=run, daemon=True, name='ok-nikke-update-check').start()
 
     def update_to_selected_version(self):
-        if self._busy or self.version_combo.currentIndex() < 0:
+        if self._busy or self.version_combo.currentIndex() < 0 or self._tasks_active():
             return
         target = self.version_combo.currentText()
         if not target:
             return
         direction = update_config.compare(target, self.current_version)
-        action = '更新' if direction > 0 else '降级'
-        confirm = MessageBox('确认' + action,
-                             f'将把 ok-nikke 从 {self.current_version or "未知"} 切换到 {target}。\n\n'
-                             f'{action}过程会联网拉取代码，必要时重装依赖；完成后应用会自动重启。'
-                             f'\n期间请不要关闭电源或手动结束进程。',
-                             self.window())
-        if not confirm.exec():
+        message = tr('将把 ok-nikke 从 {current} 切换到 {target}。\n\n'
+                     '{action}过程会联网拉取代码，必要时重装依赖；完成后应用会自动重启。'
+                     '\n期间请不要关闭电源或手动结束进程。',
+                     current=self.current_version or tr('未知'), target=target, action=tr('更新' if direction > 0 else '降级'))
+        confirm = MessageBox(tr('确认更新' if direction > 0 else '确认降级'), message, self.window())
+        if not confirm.exec() or self._tasks_active():
             return
         self._set_busy(True)
-        self._set_status('正在检查便携包目录…')
+        self._set_status(tr('正在检查便携包目录…'))
 
         def run():
             try:
@@ -173,16 +209,13 @@ class NikkeUpdateCard(QWidget):
             logger.error(f'start update failed: {error}')
             self._set_busy(False)
             self._selection_changed()
-            self._set_status(f'启动更新失败：{error}')
+            self._set_status(tr('启动更新失败：{error}', error=update_error(error)))
             return
         logger.info(f'update to {target} started, quitting app')
         action = '更新' if update_config.compare(target, self.current_version) > 0 else '降级'
-        self._set_status(f'正在{action}到 {target}，应用即将自动重启…')
-        # 先请求优雅退出（保存配置/收尾线程），超时再硬退；update.py 会等本进程真正退出
+        self._set_status(tr('正在{action}到 {target}，应用即将自动重启…', action=tr(action), target=target))
         communicate.quit.emit()
         QTimer.singleShot(GRACEFUL_EXIT_MS, lambda: os._exit(0))
-
-    # ------------------------------------------------------------ 内部
 
     def _clear_versions(self):
         self.tags = []
@@ -190,6 +223,7 @@ class NikkeUpdateCard(QWidget):
         self._set_version_controls_visible(False)
         self.update_button.setEnabled(False)
         self._set_notes('')
+        self.notes_target_changed.emit('')
         self.update_available_changed.emit(False)
 
     def _apply_tags(self, result):
@@ -197,15 +231,12 @@ class NikkeUpdateCard(QWidget):
         self._set_busy(False)
         if error:
             self._clear_versions()
-            self._set_status(f'检查更新失败：{error}')
+            self._set_status(tr('检查更新失败：{error}', error=update_error(error)))
             return
-        # 只把正式版纳入可更新列表：预发布（v0.2.0-beta.1）不亮徽标、不进版本下拉，
-        # 需要试的用户到 Release 页手动下载；这样「发布语义」与「更新语义」才对得上。
-        # 下拉只列最近 MAX_VERSION_OPTIONS 个正式版（去掉当前版本），避免 tag 多了过长。
         self.tags = update_config.selectable_versions(tags, self.current_version)
         if not self.tags:
             self._clear_versions()
-            self._set_status('未获取到任何正式版本')
+            self._set_status(tr('未获取到任何正式版本'))
             return
         self.version_combo.blockSignals(True)
         self.version_combo.clear()
@@ -213,27 +244,26 @@ class NikkeUpdateCard(QWidget):
         self.version_combo.blockSignals(False)
         newest_newer = update_config.newest_stable_update(tags, self.current_version)
         self.update_available_changed.emit(newest_newer is not None)
-        # 发现新版本时主动通知（框架的 communicate.notification → 窗口内 InfoBar），只提示一次；
-        # 「关于」页的红点徽标是常驻提示，托盘气泡按 NOTIFY_TRAY_BALLOON 关闭。
         if newest_newer is not None and newest_newer != self._notified_version:
             self._notified_version = newest_newer
             communicate.notification.emit(
-                f'发现新版本 {newest_newer}，可在「关于 → 应用更新」一键升级。',
-                'ok-nikke 更新', False, self.NOTIFY_TRAY_BALLOON, None, None, None)
+                tr('发现新版本 {version}，可在「关于 → 应用更新」一键升级。', version=newest_newer),
+                tr('ok-nikke 更新'), False, self.NOTIFY_TRAY_BALLOON, None, None, None)
         self._set_version_controls_visible(True)
         if newest_newer is not None:
             index = self.tags.index(newest_newer) if newest_newer in self.tags else 0
             self.version_combo.setCurrentIndex(index)
-            self._set_status(f'发现新版本 {newest_newer}')
+            self._set_status(tr('发现新版本 {version}', version=newest_newer))
         else:
             self.version_combo.setCurrentIndex(0)
             prerelease_newer = update_config.newest_prerelease_update(tags, self.current_version)
             if prerelease_newer:
-                self._set_status(f'已是最新正式版；预发布 {prerelease_newer} 不参与提示，'
-                                 f'需要请到 Release 页手动下载')
+                self._set_status(tr('已是最新正式版；预发布 {version} 不参与提示，需要请到 Release 页手动下载',
+                                    version=prerelease_newer))
             else:
-                self._set_status('已是最新版本')
+                self._set_status(tr('已是最新版本'))
         self._selection_changed()
+        self.notes_target_changed.emit(newest_newer or '')
 
     def _selection_changed(self, _index=None):
         target = self.version_combo.currentText()
@@ -242,25 +272,37 @@ class NikkeUpdateCard(QWidget):
             self._set_notes('')
             return
         direction = update_config.compare(target, self.current_version)
-        self.update_button.setText({1: '更新', -1: '降级'}.get(direction, '当前版本'))
-        self.update_button.setEnabled(direction != 0 and not self._busy)
+        action = tr({1: '更新', -1: '降级'}.get(direction, '当前版本'))
+        self.update_button.setText(action)
+        self._refresh_action()
+        if _index is not None:
+            self.notes_target_changed.emit(target)
         if direction == 0:
-            self._set_notes(f'当前已是 {target}。')
+            self._set_notes(tr('当前已是 {target}。', target=target))
         else:
-            action = '更新' if direction > 0 else '降级'
-            self._set_notes(f'{action}后：{self.current_version or "未知"} → {target}'
-                            f'（会重启应用；更新日志见 Release 页面）')
+            self._set_notes(tr('{action}后将重启应用    {current} → {target}',
+                               action=action, current=self.current_version or tr('未知'), target=target))
+
+    def _tasks_active(self):
+        return self.state is not None and (self.state.busy or self.state.blocked)
+
+    def _refresh_action(self):
+        target = self.version_combo.currentText()
+        running = self._tasks_active()
+        changed = bool(target and update_config.compare(target, self.current_version))
+        self.update_button.setEnabled(changed and not self._busy and not running)
+        self.update_button.setToolTip(tr('任务结束后可切换版本') if running else '')
 
     def _channel_changed(self, index):
         if self._save_option('channel', index, update_config.CHANNEL_VALUES, self.channel_combo):
             self._clear_versions()
-            self._set_status(f'应用更新源已切换为「{update_config.channel_label(self.config["channel"])}」，'
-                             f'请重新检查更新')
+            self._set_status(tr('应用更新源已切换为「{channel}」，请重新检查更新',
+                                channel=tr(update_config.channel_label(self.config["channel"]))))
 
     def _pip_changed(self, index):
         if self._save_option('pip_index', index, update_config.PIP_INDEX_VALUES, self.pip_combo):
-            self._set_status(f'Pip 镜像源已切换为「{update_config.pip_index_label(self.config["pip_index"])}」，'
-                             f'下次更新重装依赖时生效')
+            self._set_status(tr('Pip 镜像源已切换为「{index}」，下次更新重装依赖时生效',
+                                index=tr(update_config.pip_index_label(self.config["pip_index"]))))
 
     def _save_option(self, key, index, values, combo):
         if not 0 <= index < len(values):
@@ -275,7 +317,7 @@ class NikkeUpdateCard(QWidget):
             combo.setCurrentIndex(values.index(previous) if previous in values else 0)
         finally:
             combo.blockSignals(blocked)
-        self._set_status('更新源配置写入失败（configs/update.json）')
+        self._set_status(tr('更新源配置写入失败（configs/update.json）'))
         return False
 
     def _open_download_url(self):
@@ -284,6 +326,8 @@ class NikkeUpdateCard(QWidget):
 
     def _set_version_controls_visible(self, visible):
         self.version_combo.setVisible(visible)
+        self.version_label.setVisible(visible)
+        self.update_button.setVisible(visible)
 
     def _set_busy(self, busy):
         self._busy = busy
@@ -291,8 +335,12 @@ class NikkeUpdateCard(QWidget):
         self.channel_combo.setEnabled(not busy)
         self.pip_combo.setEnabled(not busy)
         self.version_combo.setEnabled(not busy)
+        self.progress.setVisible(busy)
         if busy:
+            self.progress.start()
             self.update_button.setEnabled(False)
+        else:
+            self.progress.stop()
 
     def _set_status(self, message: str):
         self.status_label.setText(message)
