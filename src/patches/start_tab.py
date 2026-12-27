@@ -4,8 +4,6 @@ logger = Logger.get_logger(__name__)
 
 
 def _disable_overlay_boxes():
-    # 正式版没有开启悬浮窗的入口，历史配置里 use_overlay 为 True 的用户要显式关掉：
-    # 框架 initialize_overlay 在 UI 构建之后才执行，只看持久化配置，不清就会自己冒出标记框悬浮窗且无法关闭。
     try:
         from ok import og
         if og.app.overlay_state().get('boxes'):
@@ -16,26 +14,56 @@ def _disable_overlay_boxes():
 
 
 def _patch_start_tab_hide_overlay_switch():
-    # 正式版保留 StartTab 底部的「Debug」卡片（导出日志/打开安装目录、截图目录、日志目录/查看日志/OCR 等排障入口），
-    # 只去掉卡片里的「调试悬浮窗」开关（Enable/Disable Boxes，ok-script 2.0.6 起并入该卡片）；debug 模式保留。
+    from ok.ui.qt.start.StartCard import StartCard
     from ok.ui.qt.start.StartTab import StartTab
 
     original_init = StartTab.__init__
+    original_status = StartCard.update_status
+    original_capture = StartTab.update_capture
+    original_window_list = StartTab.update_window_list
 
     def _init(self, config, exit_event):
         original_init(self, config, exit_event)
-        if bool(config.get('debug')):
-            return
-        overlay_switch = getattr(self, 'overlay_switch', None)
-        if overlay_switch is not None:
-            overlay_switch.setVisible(False)  # 只隐藏不销毁，框架后续仍会读写这个开关的状态。
-            logger.info('release build: hid the overlay boxes switch in the StartTab Debug card')
-        _disable_overlay_boxes()
+        if not config.get('debug'):
+            overlay_switch = getattr(self, 'overlay_switch', None)
+            if overlay_switch is not None:
+                overlay_switch.setVisible(False)
+            _disable_overlay_boxes()
+        if 'selector_widget' in vars(self):
+            from src.ui.Workbench import Workbench
+            self.workbench = Workbench(self)
+            self.start_card.workbench = self.workbench
+
+    def update_status(self):
+        if "workbench" in vars(self):
+            self.workbench.state.sync()
+        else:
+            original_status(self)
+
+    def update_capture(self, finished):
+        original_capture(self, finished)
+        if hasattr(self, "workbench"):
+            self.workbench.refresh()
+            self.workbench.reflow(self.viewport().width())
+
+    def update_window_list(self):
+        original_window_list(self)
+        if hasattr(self, "workbench"):
+            self.workbench.format_lists()
+
+    def export_logs(self):
+        from src.ui.Diagnostics import ExportDialog
+        dialog = ExportDialog(self.window())
+        dialog.exec()
+        dialog.deleteLater()
 
     StartTab.__init__ = _init
+    StartTab.update_capture = update_capture
+    StartTab.update_window_list = update_window_list
+    StartTab.export_logs = export_logs
+    StartCard.update_status = update_status
     logger.info('patched StartTab to keep the Debug card and hide the overlay switch outside debug mode')
 
 
 def apply():
-    # 截图方式 tab：正式版保留 Debug 排障卡片，只隐藏调试悬浮窗开关
     _patch_start_tab_hide_overlay_switch()

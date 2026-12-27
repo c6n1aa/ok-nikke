@@ -9,6 +9,7 @@ def apply_all():
         about_update,
         basic_options,
         language,
+        main_window,
         notification_tab,
         ocr_idle,
         ocr_threads,
@@ -34,3 +35,4 @@ def apply_all():
     language.apply()
     settings_tab.apply()
     about_update.apply()
+    main_window.apply()
