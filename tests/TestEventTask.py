@@ -3109,6 +3109,82 @@ class TestEventTask(_DebugOffTestCase):
             state, _ = self.task._mission_feedback(self._claim_all_box(), "challenge")
         self.assertEqual("active", state)
 
+    @staticmethod
+    def _tinted_achievement_button():
+        crop = np.full((40, 100, 3), (80, 120, 135), np.uint8)
+        crop[:4] = 71
+        crop[-4:] = 191
+        return crop
+
+    def test_already_settled_achievements_skip_first_click_after_stable_check(self):
+        crop = self._tinted_achievement_button()
+        frame = np.zeros((48, 64, 3), np.uint8)
+        goals = [Box(0, 0, 1, 1, name=s) for s in ("完成36个成就", "1-1 EVENT通关1次", "CLEAR")]
+
+        def verify(probe, **kwargs):
+            self.assertEqual(0.6, kwargs["stable"])
+            self.assertEqual("inactive", probe())
+            return probe()
+
+        with patch.object(self.task, "_find_claim_all", return_value=self._claim_all_box()), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "_list_area_frame", return_value=crop), \
+                patch.object(self.task, "_mission_snapshot", return_value=frame), \
+                patch.object(self.task, "_mission_badge", return_value=False) as badge, \
+                patch.object(self.task, "ocr", side_effect=[[], goals] * 3), \
+                patch.object(self.task, "_wait_outcome", side_effect=verify) as wait, \
+                patch.object(self.task, "click_box", side_effect=AssertionError("已领完成就不应点击")), \
+                patch.object(self.task, "_report_result") as report:
+            self.task._claim_mission_rewards("challenge")
+        wait.assert_called_once()
+        self.assertEqual([call("challenge")] * 3, badge.call_args_list)
+        report.assert_called_once_with("活动成就奖励", "无需执行")
+        self.assertFalse(self.task._event_pending)
+
+    def test_tinted_achievement_cannot_skip_on_ambiguous_evidence(self):
+        crop = self._tinted_achievement_button()
+        goals = [Box(0, 0, 1, 1, name=s) for s in ("1-2通关1次", "1-3通关1次")]
+        claim = Box(0, 0, 1, 1, name="领取奖励")
+        for role, badge, rows in (("challenge", True, goals), ("challenge", None, goals),
+                                  ("challenge", False, goals[:1]), ("challenge", False, [*goals, claim]),
+                                  ("daily", False, goals)):
+            with self.subTest(role=role, badge=badge, rows=rows), \
+                    patch.object(self.task, "_list_area_frame", return_value=crop), \
+                    patch.object(self.task, "_mission_snapshot", return_value=crop), \
+                    patch.object(self.task, "_mission_badge", return_value=badge), \
+                    patch.object(self.task, "ocr", side_effect=[[], rows]):
+                state, _ = self.task._mission_feedback(self._claim_all_box(), role)
+                self.assertEqual("active", state)
+
+    def test_achievement_recheck_does_not_commit_a_changed_panel(self):
+        first = np.zeros((48, 64, 3), np.uint8)
+        changed = np.full_like(first, 125)
+        with patch.object(self.task, "_find_claim_all", return_value=self._claim_all_box()), \
+                patch.object(self.task, "is_feature_enabled", return_value=True), \
+                patch.object(self.task, "_mission_feedback", side_effect=[("inactive", first), ("inactive", changed)]), \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "_report_result") as report:
+            self.task._claim_mission_rewards("challenge")
+        click.assert_not_called()
+        report.assert_called_once_with("活动成就奖励", "待核实")
+        self.assertTrue(self.task._event_pending)
+
+    def test_achievement_recheck_claims_at_new_position_if_button_lights_up(self):
+        old = self._claim_all_box()
+        new = Box(1233, 1092, 85, 31, name="全部领取")
+        panel = np.zeros((48, 64, 3), np.uint8)
+        with patch.object(self.task, "_find_claim_all", side_effect=[old, old, new, new]), \
+                patch.object(self.task, "is_feature_enabled", side_effect=[True, False]), \
+                patch.object(self.task, "_mission_feedback", side_effect=[
+                    ("inactive", panel), ("active", panel), ("active", panel)]), \
+                patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()), \
+                patch.object(self.task, "_wait_mission_claim", side_effect=[True]), \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "_report_result") as report:
+            self.task._claim_mission_rewards("challenge")
+        click.assert_called_once_with(new, after_sleep=1)
+        report.assert_called_once_with("活动成就奖励", "已完成")
+        self.assertFalse(self.task._event_pending)
+
     def test_challenge_two_rewards_then_stable_completed_rows(self):
         first = np.zeros((48, 64, 3), np.uint8)
         after = np.full_like(first, 125)

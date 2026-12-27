@@ -120,12 +120,11 @@ class EventMissionMixin:
         return boxes[0] if boxes else None
 
     @staticmethod
-    def _dim_claim_button(button):
+    def _dim_claim_button(button, *, challenge=False):
         gray = cv2.cvtColor(button, cv2.COLOR_BGR2GRAY)
-        background = float(np.median(gray))
-        light = float(np.percentile(gray, 98)) - background
-        dark = background - float(np.percentile(gray, 2))
-        return background < 125 and light > max(45, dark * 1.5)
+        low, background, high = map(float, np.percentile(gray, (2, 50, 98)))
+        dark = background - low
+        return background < 125 and high - background > max(45, dark if challenge else dark * 1.5)
 
     def _mission_badge(self, role):
         region = self._optional_box(_MISSION_ICON_BOX)
@@ -148,23 +147,33 @@ class EventMissionMixin:
             return "unknown", None
         cleared = self.ocr(x=0.4, y=0.42, to_x=0.6, to_y=0.64,
                            match=re.compile(r"^(?:CLEARED|已完成所有任[务務]|已全部[领領]取|全部领取完毕)[!！。]?$", re.I))
-        # 成就页单条任务也会出现 CLEARED，不能单凭它结束整页。
         if role == "challenge":
             cleared = [hit for hit in cleared if not hit.name.upper().startswith("CLEARED")]
-        if cleared or (self._dim_claim_button(crop) and not self._mission_badge(role)):
+        if cleared:
+            return "inactive", None
+        if role == "challenge":
+            snapshot = self._mission_snapshot()
+            if snapshot is not None and self._dim_claim_button(crop, challenge=True) and self._achievement_rows_clear():
+                return "inactive", snapshot
+            return "active", snapshot
+        if self._dim_claim_button(crop) and not self._mission_badge(role):
             return "inactive", None
         return "active", self._mission_snapshot()
 
-    def _achievement_settled(self, snapshot):
-        """已出现奖励后复核成就列表。只在任务行仍可读且无单项领取入口时收尾。"""
-        if self._region_changed(snapshot, self._mission_snapshot()) or self._mission_badge("challenge") is not False:
-            return None
+    def _achievement_rows_clear(self):
+        if self._mission_badge("challenge") is not False:
+            return False
         rows = self.ocr(x=0.36, y=0.34, to_x=0.64, to_y=0.84)
         if any(re.search(r"[领領]取|CLAIM|受け取", row.name, re.I) for row in rows
                if not re.fullmatch(r"全部[领領]取", row.name.strip())):
-            return None
+            return False
         goals = {row.name for row in rows if row.confidence >= 0.85 and re.search(r"通[关關]|完成|达成|達成", row.name)}
-        if len(goals) >= 2 and self._find_claim_all() is not None:
+        return len(goals) >= 2
+
+    def _achievement_settled(self, snapshot):
+        if self._region_changed(snapshot, self._mission_snapshot()):
+            return None
+        if self._achievement_rows_clear() and self._find_claim_all() is not None:
             return "settled"
         return None
 
@@ -191,7 +200,10 @@ class EventMissionMixin:
             current = self._find_claim_all()
             if current is None:
                 return None
-            return self._mission_feedback(self._claim_button_box(current), role)[0]
+            state, panel = self._mission_feedback(self._claim_button_box(current), role)
+            if state == "inactive" and snapshot is not None and self._region_changed(snapshot, panel):
+                return None
+            return state
 
         for attempt in range(_MISSION_CLAIM_MAX_CLICKS + 1):
             claim = self._find_claim_all()
@@ -224,7 +236,6 @@ class EventMissionMixin:
                     if settled:
                         self._report_result(label, "已完成")
                         return
-                    # 复核期间列表发生变化，不能继续点击旧坐标。
                     break
             if unchanged >= 2:
                 self.log_warning("连续两次领取后任务面板无变化，停止重复点击")
