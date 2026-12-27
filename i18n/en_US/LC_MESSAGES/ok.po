@@ -171,3 +171,1785 @@ msgstr "The trigger task keeps calling run()."
 
 msgid "一般根据frame来判断是否需要运行"
 msgstr "Usually decides whether to run based on the current frame."
+
+# GUI · common
+msgid "收获"
+msgstr "Collect"
+
+msgid "歼灭"
+msgstr "Wipe Out"
+
+msgid "付费商店"
+msgstr "Cash Shop"
+
+msgid "商店"
+msgstr "Shop"
+
+msgid "招募"
+msgstr "Recruit"
+
+msgid "前哨基地"
+msgstr "Outpost"
+
+msgid "方舟"
+msgstr "Ark"
+
+msgid "Raid"
+msgstr "Raids"
+
+msgid "活动"
+msgstr "Events"
+
+msgid "停止"
+msgstr "Stop"
+
+msgid "失焦暂停"
+msgstr "Out of focus"
+
+msgid "运行中"
+msgstr "Running"
+
+msgid "切回游戏窗口后自动继续"
+msgstr "Return to the game to resume automatically."
+
+msgid "取消排队"
+msgstr "Unqueue"
+
+msgid "加入队列"
+msgstr "Queue"
+
+msgid "单独运行"
+msgstr "Run once"
+
+msgid "日常设置"
+msgstr "Daily setup"
+
+msgid "排队中"
+msgstr "Queued"
+
+# GUI · config_changes
+msgid "已设置"
+msgstr "Set"
+
+msgid "未设置"
+msgstr "Not set"
+
+msgid "开"
+msgstr "On"
+
+msgid "关"
+msgstr "Off"
+
+msgid "未选择商品"
+msgstr "No items selected"
+
+msgid "恢复默认设置"
+msgstr "Restore defaults"
+
+msgid "取消"
+msgstr "Cancel"
+
+# GUI · DailyTab
+msgid "加入日常"
+msgstr "Daily"
+
+msgid "日常任务不可用"
+msgstr "Daily tasks are unavailable."
+
+msgid "返回"
+msgstr "Back"
+
+msgid "管理全部完成记录"
+msgstr "Manage all records"
+
+msgid "选择任务"
+msgstr "Task"
+
+msgid "返回工作台"
+msgstr "Back to home"
+
+msgid "返回任务"
+msgstr "Back to tasks"
+
+msgid "已加入 {count} / {total} 组"
+msgstr "{count} / {total} included"
+
+# GUI · Diagnostics
+msgid "导出日志"
+msgstr "Export logs"
+
+msgid "压缩包仅保存在本机下载目录。日志可能含有本机路径，截图可能包含游戏账号信息。"
+msgstr ""
+"The archive stays in your Downloads folder. Logs may contain local file "
+"paths and screenshots may show your game account details."
+
+msgid "同时包含截图"
+msgstr "Include screenshots"
+
+msgid "导出到本机"
+msgstr "Save locally"
+
+msgid "正在打包…"
+msgstr "Creating archive…"
+
+msgid "导出失败 · {error}"
+msgstr "Export failed · {error}"
+
+# GUI · Preferences
+msgid "软件设置"
+msgstr "App settings"
+
+msgid "恢复软件默认设置"
+msgstr "Reset app settings"
+
+msgid "窗口与快捷键"
+msgstr "Window and shortcuts"
+
+msgid "全局快捷键"
+msgstr "Global shortcut"
+
+msgid "通知"
+msgstr "Notifications"
+
+msgid "在系统托盘显示任务结束或出错提醒。"
+msgstr "Show a tray notification when a task finishes or fails."
+
+msgid "启动与连接"
+msgstr "Startup and connection"
+
+msgid "选择或粘贴 .exe 或 .lnk 路径"
+msgstr "Select or paste a path to an .exe or .lnk file"
+
+msgid "应用路径"
+msgstr "Apply path"
+
+msgid "清除启动器路径"
+msgstr "Clear launcher path"
+
+msgid "外观与语言"
+msgstr "Appearance and language"
+
+msgid "应用主题"
+msgstr "Theme"
+
+msgid "语言"
+msgstr "Language"
+
+msgid "应用重启后生效"
+msgstr "Applies after restart"
+
+msgid "高级 · 框架选项"
+msgstr "Advanced · Framework options"
+
+msgid "其他设置"
+msgstr "Other settings"
+
+msgid "截图方式"
+msgstr "Capture method"
+
+msgid "前往工作台"
+msgstr "Go to home"
+
+msgid "更新源与镜像"
+msgstr "Update source and mirrors"
+
+msgid "前往关于"
+msgstr "Go to About"
+
+msgid "点击清除按钮可移除已保存的路径。"
+msgstr "Use the clear button to remove the saved path."
+
+msgid "未设置，可手动打开游戏。"
+msgstr "No path set. You can start the game manually."
+
+msgid "请选择 .exe 或 .lnk 文件。"
+msgstr "Select an .exe or .lnk file."
+
+msgid "找不到文件，仍可手动打开游戏。"
+msgstr "File not found. You can still start the game manually."
+
+msgid "已设置启动器。"
+msgstr "Launcher set."
+
+msgid "按回车应用此路径。"
+msgstr "Press Enter to apply this path."
+
+msgid "已保留原路径。"
+msgstr "Original path kept."
+
+msgid "跟随系统"
+msgstr "System default"
+
+msgid "保留任务、完成记录、截图方式及更新源。语言在重启后生效。"
+msgstr ""
+"Tasks, completion records, capture method and update source will be kept. "
+"The language changes after restart."
+
+msgid "已调整 {count} 项"
+msgstr "{count} changed"
+
+msgid "自动"
+msgstr "Auto"
+
+msgid "启动、暂停或恢复执行器。"
+msgstr "Start, pause or resume automation."
+
+msgid "已关闭全局快捷键。"
+msgstr "Global shortcut disabled."
+
+# GUI · records
+msgid "友情点与邮箱"
+msgstr "Social Points and mail"
+
+msgid "前哨基地歼灭"
+msgstr "Outpost Wipe Out"
+
+msgid "每日礼包"
+msgstr "Daily pack"
+
+msgid "每周礼包"
+msgstr "Weekly pack"
+
+msgid "每月礼包"
+msgstr "Monthly pack"
+
+msgid "普通商店"
+msgstr "General Shop"
+
+msgid "竞技场商店"
+msgstr "Arena Shop"
+
+msgid "废铁商店"
+msgstr "Recycling Shop"
+
+msgid "派遣"
+msgstr "Dispatch"
+
+msgid "咨询"
+msgstr "Advise"
+
+msgid "突发剧情"
+msgstr "Brief Encounters"
+
+msgid "企业塔"
+msgstr "Manufacturer Towers"
+
+msgid "模拟室"
+msgstr "Simulation Room"
+
+msgid "拦截战"
+msgstr "Interception"
+
+msgid "新人竞技场"
+msgstr "Rookie Arena"
+
+msgid "特殊竞技场"
+msgstr "SP Arena"
+
+msgid "排名奖励"
+msgstr "Ranking rewards"
+
+msgid "冠军竞技场"
+msgstr "Champion Arena"
+
+msgid "协同作战"
+msgstr "Coordinated Operation"
+
+msgid "个人突袭"
+msgstr "Solo Raid"
+
+msgid "今日"
+msgstr "Today"
+
+msgid "本周"
+msgstr "This week"
+
+msgid "本月"
+msgstr "This month"
+
+msgid "完成记录"
+msgstr "Completion records"
+
+msgid "仅选今日"
+msgstr "Today only"
+
+msgid "全选"
+msgstr "Select all"
+
+msgid "清除后任务可能重复执行。保留全部设置和已用珠宝额度。"
+msgstr ""
+"Clearing records may cause tasks to run again. Settings and the number of "
+"paid Wipe Outs already used will be kept."
+
+msgid "当前周期没有完成记录"
+msgstr "No tasks completed this period"
+
+msgid "清除所选记录"
+msgstr "Clear selected records"
+
+msgid "关闭"
+msgstr "Close"
+
+msgid "、"
+msgstr ", "
+
+msgid "已选 {count} 项    {names}"
+msgstr "{count} selected    {names}"
+
+# GUI · ReleaseNotes
+msgid "最近发布 {version}"
+msgstr "Latest release {version}"
+
+msgid "当前版本 {version}"
+msgstr "Current version {version}"
+
+msgid "此版本暂无更新日志。"
+msgstr "No release notes for this version."
+
+msgid "目标版本 {version}"
+msgstr "Selected version {version}"
+
+msgid "正在读取更新日志…"
+msgstr "Loading release notes…"
+
+msgid "暂时无法获取该版本的更新日志。"
+msgstr "Release notes for this version are temporarily unavailable."
+
+# GUI · task_state
+msgid "使用珠宝歼灭次数"
+msgstr "Wipe Outs with Gems"
+
+msgid "歼灭次数 {count} 超出范围，本组将跳过"
+msgstr "Invalid Wipe Out count ({count}). This group will be skipped."
+
+msgid "珠宝歼灭每日上限 {count} 次（含手动）"
+msgstr "Daily Wipe Out limit with Gems: {count} (including manual runs)"
+
+msgid "仅免费歼灭"
+msgstr "Free Wipe Out only"
+
+msgid "免费礼包 · STEP UP、每日、每周、每月"
+msgstr "Free packs · STEP UP, daily, weekly, monthly"
+
+msgid "优先购买列"
+msgstr "Purchase order"
+
+msgid "废铁骨架优先购买列"
+msgstr "Rusted Bone list"
+
+msgid "破碎核心货币购买列"
+msgstr "Broken Core list"
+
+msgid "普通"
+msgstr "General"
+
+msgid "竞技场（{count} 种）"
+msgstr "Arena ({count})"
+
+msgid "废铁（{count} 种）"
+msgstr "Recycling ({count})"
+
+msgid "BOSS选择"
+msgstr "Boss"
+
+msgid "异常拦截队伍配置"
+msgstr "Squads by boss"
+
+msgid "异常"
+msgstr "Anomaly"
+
+msgid "{boss} · {team} 队"
+msgstr "{boss} · Squad {team}"
+
+msgid "特殊"
+msgstr "Special"
+
+msgid "特殊拦截战"
+msgstr "Special Interception"
+
+msgid "拦截战已跳过"
+msgstr "Skipped"
+
+msgid "企业塔撤退"
+msgstr "Tower retreat"
+
+msgid "关闭自动爬塔"
+msgstr "Retreat on entry"
+
+msgid "竞技场"
+msgstr "Arena"
+
+msgid "收取排名奖励"
+msgstr "Claim ranking rewards"
+
+msgid "快速咨询"
+msgstr "Quick Advise"
+
+msgid "只咨询星标"
+msgstr "Favorites only"
+
+msgid "签到"
+msgstr "Check-in"
+
+msgid "剧情"
+msgstr "Story"
+
+msgid "扫荡"
+msgstr "Quick Battle"
+
+msgid "扫荡 {stage}"
+msgstr "Quick Battle {stage}"
+
+msgid "扫荡关卡"
+msgstr "Stage to repeat"
+
+msgid "挑战"
+msgstr "Challenge"
+
+msgid "任务"
+msgstr "Tasks"
+
+msgid "小游戏"
+msgstr "Minigame"
+
+msgid "活动免费招募"
+msgstr "Free event recruit"
+
+msgid "活动免费"
+msgstr "Free event pull"
+
+msgid "友情点招募"
+msgstr "Social Point Recruit"
+
+msgid "友情点"
+msgstr "Social Points"
+
+msgid "折扣普通招募"
+msgstr "Discounted Ordinary Recruit"
+
+msgid "折扣招募 150 钻"
+msgstr "Discounted pull · 150 Gems"
+
+msgid "收获友情点"
+msgstr "Collect Social Points"
+
+msgid "收取邮箱"
+msgstr "Claim mail rewards"
+
+msgid "邮箱"
+msgstr "Mail"
+
+msgid "异常拦截战"
+msgstr "Anomaly Interception"
+
+msgid "不执行"
+msgstr "Off"
+
+msgid "日历未知"
+msgstr "No calendar"
+
+msgid "开放中"
+msgstr "Open"
+
+msgid "稍后开放"
+msgstr "Later today"
+
+msgid "未开放"
+msgstr "Closed"
+
+msgid "打开应用后尝试连接游戏"
+msgstr "Connect to the game on startup"
+
+msgid "打开应用后等待手动连接"
+msgstr "Wait for a manual connection on startup"
+
+msgid "首次连接新进程时运行一次日常"
+msgstr "run dailies once per new game session"
+
+msgid "连接成功后手动选任务"
+msgstr "choose tasks manually after connecting"
+
+msgid "{launch}，{connected}。"
+msgstr "{launch}, then {connected}."
+
+msgid "正在连接"
+msgstr "Connecting"
+
+msgid "未连接"
+msgstr "Disconnected"
+
+msgid "已连接"
+msgstr "Connected"
+
+msgid "已检测到游戏"
+msgstr "Game detected"
+
+msgid "仅领取任务奖励"
+msgstr "Claim missions only"
+
+msgid "收尾领取任务奖励，再收取 PASS"
+msgstr "Finish with mission rewards, then PASS"
+
+msgid "收尾领取任务奖励"
+msgstr "Finish with mission rewards"
+
+msgid "折扣普通招募 150 钻"
+msgstr "Discounted Ordinary Recruit · 150 Gems"
+
+msgid "无启用项"
+msgstr "None enabled"
+
+msgid "当前步骤"
+msgstr "Current step"
+
+msgid "已完成"
+msgstr "Completed"
+
+msgid "待执行"
+msgstr "Pending"
+
+msgid "手动暂停"
+msgstr "Paused"
+
+msgid "正在连接游戏"
+msgstr "Connecting to game"
+
+msgid "日常任务"
+msgstr "Daily tasks"
+
+msgid "已手动暂停"
+msgstr "Paused manually"
+
+msgid "正在准备任务"
+msgstr "Preparing task"
+
+msgid "执行失败"
+msgstr "Failed"
+
+msgid "未完成"
+msgstr "Incomplete"
+
+msgid "已停止"
+msgstr "Stopped"
+
+msgid "已结束 · 部分项目未完成"
+msgstr "Finished · Some items incomplete"
+
+msgid "已结束"
+msgstr "Finished"
+
+msgid "暂停"
+msgstr "Pause"
+
+msgid "继续"
+msgstr "Resume"
+
+msgid "等待游戏前台"
+msgstr "Waiting for focus"
+
+msgid "继续队列"
+msgstr "Resume queue"
+
+msgid "正在启动"
+msgstr "Starting"
+
+msgid "启动并连接"
+msgstr "Launch and connect"
+
+msgid "连接游戏"
+msgstr "Connect"
+
+msgid "开始日常"
+msgstr "Run dailies"
+
+# GUI · TaskBoard
+msgid "查看领取状态"
+msgstr "View claim status"
+
+msgid "任务设置"
+msgstr "Task settings"
+
+msgid "已加入日常"
+msgstr "In daily run"
+
+msgid "未加入日常"
+msgstr "Not in daily run"
+
+msgid "单项任务"
+msgstr "Individual tasks"
+
+msgid "日常加入队列"
+msgstr "Queue dailies"
+
+msgid "取消日常排队"
+msgstr "Unqueue dailies"
+
+msgid "执行信息"
+msgstr "Run details"
+
+# GUI · TaskEditor
+msgid "拦截战模式"
+msgstr "Mode"
+
+msgid "异常个体拦截战"
+msgstr "Anomaly Interception"
+
+msgid "两种模式均已开启，本次跳过拦截战"
+msgstr "Both modes are on. Interception will be skipped."
+
+msgid "保留 BOSS 和队伍设置"
+msgstr "Boss and squad settings kept"
+
+msgid "当前 · {boss}"
+msgstr "Active · {boss}"
+
+msgid "恢复本组默认设置"
+msgstr "Reset group"
+
+msgid "企业塔与模拟室"
+msgstr "Tower / Sim"
+
+msgid "全部"
+msgstr "All"
+
+msgid "免费礼包"
+msgstr "Free pack"
+
+msgid "只进行快速战斗"
+msgstr "Quick Battle only"
+
+msgid "无快速战斗时跳过。关闭后将改用普通自动战斗。"
+msgstr ""
+"Skip if Quick Battle is unavailable. Turn off to use Auto Battle instead."
+
+msgid "原值未生效"
+msgstr "Value ignored"
+
+msgid "恢复「{task}」默认设置"
+msgstr "Reset {task} to defaults"
+
+msgid "保留是否加入日常、完成记录和其他组的设置。"
+msgstr "Daily selection, completion records and other groups will be kept."
+
+msgid "完成记录（{count}）"
+msgstr "Records ({count})"
+
+msgid "日常和单独运行共用以下设置。"
+msgstr "Daily and individual runs share these settings."
+
+msgid "仅单独运行，不参与日常。"
+msgstr "Runs separately from dailies."
+
+msgid "仅领取以下免费礼包，不购买付费商品。"
+msgstr "Only the free packs below are claimed. No paid items are purchased."
+
+msgid "已领取"
+msgstr "Claimed"
+
+msgid "原值 {count} 超出 0–10 范围，本组将跳过。"
+msgstr "Saved value {count} is outside 0–10. This group will be skipped."
+
+msgid "剧情与扫荡共用门票，优先剧情。"
+msgstr "Story and Quick Battle share tickets. Story runs first."
+
+msgid "日常在领取任务奖励后收取 PASS。"
+msgstr "Daily runs claim PASS rewards after mission rewards."
+
+msgid "任务执行或排队期间设置已锁定。"
+msgstr "Settings are locked while the task is running or queued."
+
+msgid "当前使用队伍 {team}"
+msgstr "Using Squad {team}"
+
+# GUI · UpdateCard
+msgid "检查更新"
+msgstr "Check for updates"
+
+msgid "更新"
+msgstr "Update"
+
+msgid "手动下载"
+msgstr "Download manually"
+
+msgid "未知"
+msgstr "Unknown"
+
+msgid "点击「检查更新」获取可用版本"
+msgstr "Select “Check for updates” to see available versions."
+
+msgid "上次更新到 {target} 失败：{reason}（详见 logs/update.log；可重新点「检查更新」再试）"
+msgstr ""
+"The last update to {target} failed ({reason}). See logs/update.log or select"
+" “Check for updates” to retry."
+
+msgid "目标版本"
+msgstr "Target version"
+
+msgid "应用更新源"
+msgstr "Update source"
+
+msgid "Pip 镜像源"
+msgstr "pip mirror"
+
+msgid "正在检查更新…"
+msgstr "Checking for updates…"
+
+msgid "未配置"
+msgstr "Not configured"
+
+msgid ""
+"将把 ok-nikke 从 {current} 切换到 {target}。\n"
+"\n"
+"{action}过程会联网拉取代码，必要时重装依赖；完成后应用会自动重启。\n"
+"期间请不要关闭电源或手动结束进程。"
+msgstr ""
+"Switch ok-nikke from {current} to {target}?\n"
+"\n"
+"The “{action}” operation downloads code and reinstalls dependencies if needed. The app will restart automatically.\n"
+"Keep your PC on and let the process finish."
+
+msgid "降级"
+msgstr "Downgrade"
+
+msgid "确认更新"
+msgstr "Confirm update"
+
+msgid "确认降级"
+msgstr "Confirm downgrade"
+
+msgid "正在检查便携包目录…"
+msgstr "Checking portable app folder…"
+
+msgid "启动更新失败：{error}"
+msgstr "Could not start update · {error}"
+
+msgid "正在{action}到 {target}，应用即将自动重启…"
+msgstr "{action} to {target} in progress. Restarting soon…"
+
+msgid "检查更新失败：{error}"
+msgstr "Update check failed · {error}"
+
+msgid "未获取到任何正式版本"
+msgstr "No stable releases found"
+
+msgid "发现新版本 {version}，可在「关于 → 应用更新」一键升级。"
+msgstr ""
+"Version {version} is available. Go to About → App update to install it."
+
+msgid "ok-nikke 更新"
+msgstr "ok-nikke update"
+
+msgid "发现新版本 {version}"
+msgstr "Version {version} available"
+
+msgid "已是最新正式版；预发布 {version} 不参与提示，需要请到 Release 页手动下载"
+msgstr ""
+"You have the latest stable release. Pre-release {version} is excluded from "
+"notifications. Download it manually from Releases."
+
+msgid "已是最新版本"
+msgstr "Up to date"
+
+msgid "当前版本"
+msgstr "Current version"
+
+msgid "当前已是 {target}。"
+msgstr "Already on {target}."
+
+msgid "{action}后将重启应用    {current} → {target}"
+msgstr "{action} and restart    {current} → {target}"
+
+msgid "任务结束后可切换版本"
+msgstr "Wait for the task to finish before switching versions."
+
+msgid "应用更新源已切换为「{channel}」，请重新检查更新"
+msgstr "Update source changed to {channel}. Check for updates again."
+
+msgid "Pip 镜像源已切换为「{index}」，下次更新重装依赖时生效"
+msgstr ""
+"The pip mirror is now {index}. It will be used the next time an update "
+"reinstalls dependencies."
+
+msgid "更新源配置写入失败（configs/update.json）"
+msgstr "Could not save update settings (configs/update.json)"
+
+# GUI · Workbench
+msgid "WGC  ·  推荐"
+msgstr "WGC  ·  Recommended"
+
+msgid "BitBlt RenderFull  ·  兼容"
+msgstr "BitBlt RenderFull  ·  Compatible"
+
+msgid "BitBlt  ·  旧版"
+msgstr "BitBlt  ·  Legacy"
+
+msgid "运行任务时自动检查窗口尺寸"
+msgstr "Window size is checked when tasks run"
+
+msgid "运行时尝试调整至 1600 × 900"
+msgstr "Will try to resize to 1600 × 900"
+
+msgid "建议使用 16:9 窗口"
+msgstr "A 16:9 window is recommended"
+
+msgid "16:9 · 分辨率符合要求"
+msgstr "16:9 · Resolution supported"
+
+msgid "查看任务"
+msgstr "View tasks"
+
+msgid "{done} / {total} 组完成"
+msgstr "{done} / {total} complete"
+
+msgid "今日日常进度"
+msgstr "Today’s progress"
+
+msgid "活动与限时挑战"
+msgstr "Events and challenges"
+
+msgid "{time} 更新"
+msgstr "Updated {time}"
+
+msgid "本地日历已过期"
+msgstr "Calendar out of date"
+
+msgid "暂无本地日历"
+msgstr "No local calendar"
+
+msgid "限时活动"
+msgstr "Limited-time event"
+
+msgid "剩余 {count} 分钟"
+msgstr "{count} min left"
+
+msgid "剩余 {count} 小时"
+msgstr "{count} h left"
+
+msgid "{time} 结束"
+msgstr "Ends {time}"
+
+msgid "任务已关闭"
+msgstr "Task off"
+
+msgid "仅单独运行"
+msgstr "Standalone"
+
+msgid "NIKKE 电脑版"
+msgstr "NIKKE for PC"
+
+msgid "截图"
+msgstr "Screenshot"
+
+msgid "刷新游戏窗口"
+msgstr "Refresh game window"
+
+msgid "游戏窗口"
+msgstr "Game window"
+
+msgid "交互方式"
+msgstr "Input method"
+
+msgid "前往启动与连接设置"
+msgstr "Open startup and connection settings"
+
+msgid "失焦时自动暂停，切回游戏后继续。"
+msgstr "Pauses when the game loses focus and resumes when you return."
+
+msgid "排障与日志"
+msgstr "Diagnostics and logs"
+
+msgid "刷新"
+msgstr "Refresh"
+
+msgid "等待游戏窗口"
+msgstr "Waiting for game window"
+
+msgid "可手动打开游戏或设置启动器"
+msgstr "Start the game or set a launcher"
+
+msgid "已配置启动器"
+msgstr "Launcher set"
+
+msgid "尚未设置启动器"
+msgstr "No launcher set"
+
+msgid "选择启动器"
+msgstr "Choose launcher"
+
+msgid "新连接后自动日常"
+msgstr "Run dailies on connect"
+
+msgid "新连接后手动选任务"
+msgstr "Choose tasks on connect"
+
+msgid "启动执行器后可使用 OCR"
+msgstr "Start automation to enable OCR"
+
+msgid "识别游戏画面并记录结果"
+msgstr "Read the game screen and log the results"
+
+msgid "启动执行器"
+msgstr "Start automation"
+
+msgid "暂停执行器"
+msgstr "Pause automation"
+
+msgid "恢复执行器"
+msgstr "Resume automation"
+
+msgid "全局快捷键已关闭"
+msgstr "Global shortcut off"
+
+msgid "前台触控  ·  SyntheticTouch"
+msgstr "Foreground touch  ·  SyntheticTouch"
+
+# GUI · about_update
+msgid "更新日志"
+msgstr "Release notes"
+
+msgid "网站"
+msgstr "Website"
+
+# GUI · basic_options
+msgid "启动器路径"
+msgstr "Launcher path"
+
+msgid "启动游戏后自动启动日常"
+msgstr "Run dailies on game launch"
+
+msgid "选择 NIKKE 启动器文件"
+msgstr "Select the NIKKE launcher"
+
+msgid "NIKKE 启动器 (*.exe *.lnk);;所有文件 (*)"
+msgstr "NIKKE launcher (*.exe *.lnk);;All files (*)"
+
+msgid "可选择启动器或其快捷方式，也可以手动打开游戏。"
+msgstr "Choose the launcher or its shortcut, or start the game manually."
+
+msgid "游戏已打开时直接尝试连接。"
+msgstr "Connect directly if the game is already running."
+
+msgid "关闭主窗口后继续在后台运行。"
+msgstr "Keep running in the background after the main window closes."
+
+msgid "检测到游戏退出后关闭 ok-nikke。"
+msgstr "Close ok-nikke when the game exits."
+
+msgid "连接游戏后按“日常设置”自动执行一次。手动启动其他任务时不触发。"
+msgstr ""
+"Run your daily setup once after connecting. Starting another task manually "
+"won’t trigger it."
+
+msgid "单位为毫秒。当前没有注册后台触发任务。"
+msgstr "In milliseconds. No background triggers are registered."
+
+msgid "当前 OCR 使用 CPU，此选项不会切换 OCR 后端。"
+msgstr "OCR runs on the CPU. This option does not change its backend."
+
+# GUI · config_controls
+msgid "编辑清单"
+msgstr "Edit list"
+
+# GUI · main_window
+msgid "显示主窗口"
+msgstr "Show main window"
+
+msgid "停止任务"
+msgstr "Stop task"
+
+msgid "查看日志"
+msgstr "View logs"
+
+msgid "工作台"
+msgstr "Home"
+
+# GUI · notification_tab
+msgid "活动结束提醒"
+msgstr "Event reminders"
+
+msgid "启动时刷新日历，在应用内提醒 24 小时内结束的活动。"
+msgstr ""
+"Refresh the calendar on startup and show in-app reminders for events ending "
+"within 24 hours."
+
+msgid "任务结束/出错的通知渠道与「活动即将结束」启动提醒开关"
+msgstr "Task completion, error and event reminders"
+
+# GUI · runtime
+msgid "游戏窗口失去焦点，任务已暂停，切回游戏窗口后自动继续。"
+msgstr ""
+"Task paused because the game lost focus. Return to the game to resume "
+"automatically."
+
+# GUI · start_controller
+msgid "正在取消连接"
+msgstr "Canceling connection"
+
+msgid "正在检测游戏窗口"
+msgstr "Looking for the game window"
+
+msgid "PC版本需要管理员权限，请以管理员身份重新启动本程序!"
+msgstr ""
+"The PC version requires administrator privileges. Restart the app as "
+"administrator."
+
+msgid "未配置启动器路径，可在设置的「启动与连接」中选择，或手动打开游戏。"
+msgstr ""
+"Choose a launcher in Settings → Startup and connection, or start the game "
+"manually."
+
+msgid "正在等待游戏窗口就绪"
+msgstr "Waiting for the game window"
+
+msgid "正在打开启动器"
+msgstr "Opening launcher"
+
+msgid "启动器路径无效，可在设置的「启动与连接」中重新选择。"
+msgstr ""
+"Invalid launcher path. Choose another in Settings → Startup and connection."
+
+msgid "启动器启动失败，请手动启动游戏!"
+msgstr "Could not open the launcher. Start the game manually."
+
+msgid "正在等待启动器窗口"
+msgstr "Waiting for the launcher window"
+
+msgid "正在等待启动器加载"
+msgstr "Waiting for the launcher to load"
+
+msgid "启动器窗口未找到，请手动启动游戏!"
+msgstr "Launcher window not found. Start the game manually."
+
+msgid "启动器界面未加载完成，请手动启动游戏!"
+msgstr "The launcher did not finish loading. Start the game manually."
+
+msgid "正在识别启动按钮"
+msgstr "Looking for the launch button"
+
+msgid "启动器已关闭但游戏未启动，请手动启动游戏!"
+msgstr "The launcher closed before the game started. Start the game manually."
+
+msgid "已多次点击启动按钮但游戏未启动，请手动启动游戏!"
+msgstr "The game did not start after several attempts. Start it manually."
+
+msgid "启动按钮未找到，请检查是否已经登录以及网络环境"
+msgstr ""
+"Launch button not found. Check your sign-in status and network connection."
+
+msgid "正在等待游戏启动"
+msgstr "Waiting for the game to start"
+
+msgid "模拟点击启动器失败: {error}"
+msgstr "Could not click the launcher · {error}"
+
+msgid "游戏已连接"
+msgstr "Connected to game"
+
+msgid "取消连接"
+msgstr "Cancel connection"
+
+msgid "{count} 秒"
+msgstr "{count} s"
+
+# GUI · startup_splash
+msgid "正在加载工作台…"
+msgstr "Loading home…"
+
+msgid "正在加载触发器…"
+msgstr "Loading triggers…"
+
+msgid "正在加载任务列表…"
+msgstr "Loading tasks…"
+
+msgid "正在加载定时任务…"
+msgstr "Loading scheduled tasks…"
+
+msgid "正在加载日常设置…"
+msgstr "Loading daily setup…"
+
+msgid "正在加载设置…"
+msgstr "Loading settings…"
+
+msgid "正在加载关于页面…"
+msgstr "Loading the About page…"
+
+msgid "正在加载界面…"
+msgstr "Loading interface…"
+
+msgid "正在启动，请稍候…"
+msgstr "Starting, please wait…"
+
+# GUI · config
+msgid "ok-nikke 是非官方开源工具。使用自动化功能可能导致游戏账号受限或封禁，请自行评估风险。"
+msgstr ""
+"ok-nikke is an unofficial open-source tool. Using automation may result in "
+"game account restrictions or a ban. Use it at your own risk."
+
+# GUI · update_config
+msgid "自动（按系统语言）"
+msgstr "Auto (system language)"
+
+msgid "CNB 镜像"
+msgstr "CNB mirror"
+
+msgid "官方 PyPI"
+msgstr "Official PyPI"
+
+msgid "清华镜像"
+msgstr "Tsinghua mirror"
+
+msgid "阿里云镜像"
+msgstr "Alibaba Cloud mirror"
+
+msgid "腾讯云镜像"
+msgstr "Tencent Cloud mirror"
+
+# GUI · ArkTask
+msgid "执行企业塔/模拟室/拦截战/竞技场相关任务"
+msgstr ""
+"Run Manufacturer Towers, Simulation Room, Interception and Arena tasks."
+
+msgid "克拉肯"
+msgstr "Kraken"
+
+msgid "镜像容器"
+msgstr "Mirror Container"
+
+msgid "茵迪维利亚"
+msgstr "Indivilia"
+
+msgid "过激派"
+msgstr "Ultra"
+
+msgid "死神"
+msgstr "Harvester"
+
+msgid "对手选择策略"
+msgstr "Opponent selection"
+
+msgid "是否执行企业塔(无限之塔)子流程"
+msgstr "Run Manufacturer Towers in Tribe Tower."
+
+msgid "进入战斗后自动撤退，适合只完成日常任务而不需要爬塔的指挥官"
+msgstr ""
+"Retreat as soon as battle starts to complete the daily mission without "
+"climbing."
+
+msgid "使用立即完成-快速模拟，通关模拟室流程"
+msgstr "Clear the Simulation Room with Quick Simulation."
+
+msgid "进行特殊拦截战(与异常拦截战互斥，不可同时开启)"
+msgstr "Run Special Interception. Turn off Anomaly Interception first."
+
+msgid "使用快速战斗进行异常个体拦截战扫荡(与拦截战互斥，不可同时开启)"
+msgstr ""
+"Use Quick Battle for Anomaly Interception. Turn off Special Interception "
+"first."
+
+msgid ""
+"开启后<b>只进行每周快速战斗</b>，不可进行快速战斗时跳过拦截战任务流程(建议每周手动打一次，后续使用快速战斗进行扫荡)<br/>关闭后<b>当快速战斗不可用时</b>，将进行<b>普通自动战斗</b>"
+msgstr ""
+"When on, use <b>weekly Quick Battle only</b> and skip Interception if "
+"unavailable. Battle manually once a week to unlock it.<br/>When off, use "
+"<b>Auto Battle</b> if <b>Quick Battle is unavailable</b>."
+
+msgid "选择异常个体"
+msgstr "Select an anomaly boss."
+
+msgid "异常个体对应队伍选择，关闭则固定使用队伍1"
+msgstr "Assign a squad to each boss. When off, always use Squad 1."
+
+msgid "异常个体「克拉肯」使用的队伍"
+msgstr "Squad for Kraken in Anomaly Interception"
+
+msgid "异常个体「镜像容器」使用的队伍"
+msgstr "Squad for Mirror Container in Anomaly Interception"
+
+msgid "异常个体「茵迪维利亚」使用的队伍"
+msgstr "Squad for Indivilia in Anomaly Interception"
+
+msgid "异常个体「过激派」使用的队伍"
+msgstr "Squad for Ultra in Anomaly Interception"
+
+msgid "异常个体「死神」使用的队伍"
+msgstr "Squad for Harvester in Anomaly Interception"
+
+msgid "使用每天5次的免费战斗(启用此功能请先配置好队伍)"
+msgstr "Use all 5 free battles each day. Set up your squad first."
+
+msgid "优先选择稳定战力压制的对手(<b>己方战力 * 0.846 > 对手战力</b>)；关闭则固定选择最下面的对手"
+msgstr ""
+"Prefer weaker opponents (<b>your power × 0.846 > enemy power</b>). When off,"
+" always pick the bottom opponent."
+
+msgid "收取特殊竞技场累计奖励"
+msgstr "Claim accumulated SP Arena rewards."
+
+msgid "冠军竞技场自动应援"
+msgstr "Cheer automatically in Champion Arena."
+
+msgid "进入排名界面领取排名奖励"
+msgstr "Open the rankings and claim rewards."
+
+# GUI · CashShopTask
+msgid "STEP UP 免费礼包"
+msgstr "Free STEP UP pack"
+
+msgid "每日"
+msgstr "Daily"
+
+msgid "每周"
+msgstr "Weekly"
+
+msgid "每月"
+msgstr "Monthly"
+
+msgid "自动领取付费商店中STEP UP/每日/每周/每月的免费礼包。"
+msgstr "Claim free STEP UP, daily, weekly and monthly packs in the Cash Shop."
+
+# GUI · DailyTask
+msgid "日常"
+msgstr "Dailies"
+
+msgid "按日常任务设置进行自动化操作。"
+msgstr "Run tasks according to your daily setup."
+
+msgid "是否执行收获（友情点、邮箱、PASS）。"
+msgstr "Collect Social Points, mail and PASS rewards."
+
+msgid "是否执行前哨基地歼灭。"
+msgstr "Run Outpost Wipe Out."
+
+msgid "是否执行付费商店免费礼包领取（STEP UP/每日/每周/每月）。"
+msgstr "Claim free STEP UP, daily, weekly and monthly Cash Shop packs."
+
+msgid "是否执行商店购买（普通/竞技场/废铁）。"
+msgstr "Buy items in the General, Arena and Recycling Shops."
+
+msgid "是否执行招募（活动免费/友情点/折扣普通招募）。"
+msgstr "Use free event, Social Point and discounted Ordinary Recruit pulls."
+
+msgid "是否执行前哨基地（派遣/咨询）。"
+msgstr "Run Dispatch and Advise at the Outpost."
+
+msgid "是否执行方舟（企业塔/模拟室/拦截战/竞技场）。"
+msgstr ""
+"Run Manufacturer Towers, Simulation Room, Interception and Arena in the Ark."
+
+msgid "是否执行限时挑战活动（协同作战/个人突袭）。"
+msgstr "Run Coordinated Operation and Solo Raid when available."
+
+msgid "是否执行限时活动（签到/剧情/挑战/任务）。"
+msgstr "Run event check-ins, story stages, challenges and missions."
+
+msgid "前往日常设置"
+msgstr "Open daily setup"
+
+# GUI · DebugTask
+msgid "调试"
+msgstr "Debug"
+
+msgid "实机调试：在开发工具 tab 中按需调用各调试方法。"
+msgstr "Run debugging methods on the device from the Developer Tools tab."
+
+# GUI · EventTask
+msgid "自动处理限时活动，活动首次开放时需手动进入并配队（剧情(BETA)/扫荡/挑战/任务/签到印章/小游戏）。"
+msgstr ""
+"Run event story stages (beta), Quick Battles, challenges, missions, stamp "
+"check-ins and minigames. Enter each new event and set up your squad manually"
+" first."
+
+msgid "剧情模式"
+msgstr "Story mode"
+
+msgid "收取活动签到印章奖励。"
+msgstr "Claim event check-in stamp rewards."
+
+msgid "自动推进活动剧情关卡（BETA）。"
+msgstr "Clear event story stages automatically (beta)."
+
+msgid "对可重复通关的关卡执行快速战斗扫荡。扫荡与剧情共用门票，流程固定先推图后扫荡。"
+msgstr ""
+"Use Quick Battle on repeatable stages. Story stages use the same tickets and"
+" always run first."
+
+msgid "扫荡目标关卡（1-11/1-09/1-07 为大多数活动都存在的可重复关卡）。"
+msgstr "Choose a stage to repeat. Most events allow 1-11, 1-09 and 1-07."
+
+msgid "执行活动挑战关卡。"
+msgstr "Run event challenge stages."
+
+msgid "领取活动任务奖励。"
+msgstr "Claim event mission rewards."
+
+msgid "购买活动商店商品（v1 暂不启用）。"
+msgstr "Buy items from the event shop (disabled in v1)."
+
+msgid "游玩活动内置小游戏：点位刷分到达标分数后快速完成结束本局，并领取小游戏任务奖励；当期活动的小游戏未支持时自动跳过。"
+msgstr ""
+"Tap to reach the target score, finish the round early and claim minigame "
+"mission rewards. Unsupported minigames are skipped."
+
+msgid "剧情关卡难度（v1 仅支持普通）。"
+msgstr "Story difficulty (Normal only in v1)."
+
+# GUI · HarvestTask
+msgid "收取友情点、邮箱与PASS奖励。"
+msgstr "Collect Social Points, mail and PASS rewards."
+
+msgid "是否点击好友送礼并收取友情点。"
+msgstr "Send and receive Social Points with friends."
+
+msgid "是否收取邮箱中的奖励。"
+msgstr "Claim rewards from your mailbox."
+
+msgid "是否收取PASS（活动/任务通行证）奖励。"
+msgstr "Claim event pass and Mission Pass rewards."
+
+# GUI · OutpostDefenseTask
+msgid "防御前哨基地进行收菜，可选使用珠宝追加次数。"
+msgstr ""
+"Collect Outpost Defense rewards and optionally spend Gems on extra Wipe "
+"Outs."
+
+msgid "每个游戏日使用珠宝歼灭的总上限（含手动），0 表示仅免费。清除完成状态不重置额度。"
+msgstr ""
+"Daily limit for Wipe Outs with Gems, including manual runs. Set to 0 for "
+"free only. Clearing completion records does not reset this limit."
+
+# GUI · OutpostTask
+msgid "执行派遣/咨询/突发剧情任务"
+msgstr "Run Dispatch, Advise and Brief Encounters."
+
+msgid "补齐咨询日志"
+msgstr "Complete Advise log"
+
+msgid "每日派遣与领取"
+msgstr "Dispatch daily and collect rewards."
+
+msgid "执行每日咨询"
+msgstr "Advise Nikkes daily."
+
+msgid "清理突发剧情"
+msgstr "Clear Brief Encounters."
+
+msgid "只对星标的妮姬进行咨询"
+msgstr "Advise only Nikkes marked as favorites."
+
+msgid "角色好感度满时，仍对咨询日志图鉴未满的角色进行咨询"
+msgstr "Keep advising Nikkes at max bond if their Advise log is incomplete."
+
+msgid "使用快速咨询代替谈话咨询"
+msgstr "Use Quick Advise instead of conversations."
+
+# GUI · RaidTask
+msgid "执行限时挑战（协同作战/个人突袭）任务"
+msgstr "Run limited-time Coordinated Operations and Solo Raids."
+
+msgid "自动匹配协同作战-普通难度"
+msgstr "Use automatic matchmaking on Normal difficulty."
+
+msgid "自动执行个人突袭任务"
+msgstr "Run Solo Raid automatically."
+
+# GUI · RecruitTask
+msgid "活动免费招募/友情点招募/普通招募"
+msgstr "Free event recruits, Social Point Recruit and Ordinary Recruit."
+
+msgid "使用每日1次的活动免费招募"
+msgstr "Use the daily free event recruit."
+
+msgid "使用10友情点进行招募"
+msgstr "Spend 10 Social Points to recruit."
+
+msgid "使用150钻进行每日折扣招募"
+msgstr "Spend 150 Gems on the daily discounted recruit."
+
+# GUI · ShopTask
+msgid "燃烧代码"
+msgstr "H.S.T.A. Code Manual (Fire)"
+
+msgid "风压代码"
+msgstr "A.N.M.I. Code Manual (Wind)"
+
+msgid "铁甲代码"
+msgstr "D.M.T.R. Code Manual (Iron)"
+
+msgid "电击代码"
+msgstr "Z.E.U.S. Code Manual (Electric)"
+
+msgid "水冷代码"
+msgstr "P.S.I.D. Code Manual (Water)"
+
+msgid "代码手册选择宝箱"
+msgstr "Code Manual Selection Box"
+
+msgid "简介个性化礼包"
+msgstr "Profile Custom Pack"
+
+msgid "公司武器熔炉"
+msgstr "Manufacturer Arms Furnace"
+
+msgid "优秀团队合作宝箱"
+msgstr "Good Teamwork Box"
+
+msgid "保养工具箱II"
+msgstr "Maintenance Kit Box II"
+
+msgid "企业精选武装"
+msgstr "Curated Manufacturer Arms"
+
+msgid "珠宝"
+msgstr "Gems"
+
+msgid "指挥官自由使用卷"
+msgstr "Darling for a Day"
+
+msgid "极乐净土VIP餐券"
+msgstr "Elysion VIP Buffet Voucher"
+
+msgid "米西利斯VIP卡"
+msgstr "Missilis VIP Card"
+
+msgid "泰特拉VIP护理券"
+msgstr "Tetra VIP Spa Voucher"
+
+msgid "朝圣者补给套组交换券"
+msgstr "Pilgrim Supply Set Voucher"
+
+msgid "反常年券"
+msgstr "Abnormal Annual Ticket"
+
+msgid "信用点盒"
+msgstr "Credit Case"
+
+msgid "战斗数据辑盒"
+msgstr "Battle Data Set Case"
+
+msgid "芯尘盒"
+msgstr "Core Dust Case"
+
+msgid "信用点"
+msgstr "Credits"
+
+msgid "成长套组：1H（活动限定）"
+msgstr "Growth Set 1H (event only)"
+
+msgid "简介个性化礼包（活动限定）"
+msgstr "Profile Custom Pack (event only)"
+
+msgid "自动购买普通/竞技场/废铁商店商品。"
+msgstr "Auto-buy items in the General, Arena and Recycling Shops."
+
+msgid "是否购买普通商店（每日免费刷新）。"
+msgstr "Buy from the General Shop with the daily free refresh."
+
+msgid "是否购买竞技场商店。"
+msgstr "Buy from the Arena Shop."
+
+msgid "竞技场商店要购买的商品，按配置顺序购买。"
+msgstr "Buy Arena Shop items in the order listed."
+
+msgid "是否购买废铁商店。"
+msgstr "Buy from the Recycling Shop."
+
+msgid "废铁商店要用骨头购买的商品，按配置顺序购买。"
+msgstr "Spend Rusted Bones in the order listed."
+
+msgid "废铁商店要用核心购买的商品，按配置顺序购买。"
+msgstr "Spend Broken Cores in the order listed."
+
+# GUI · Status
+msgid "咨询（星标）"
+msgstr "Advise (favorites)"
+
+msgid "快速咨询（星标）"
+msgstr "Quick Advise (favorites)"
+
+msgid "已跳过"
+msgstr "Skipped"
+
+msgid "无需执行"
+msgstr "Not needed"
+
+msgid "暂未支持"
+msgstr "Not supported yet"
+
+msgid "领取任务奖励"
+msgstr "Claim mission rewards"
+
+msgid "日常收尾"
+msgstr "Finish dailies"
+
+msgid "进入方舟"
+msgstr "Enter the Ark"
+
+msgid "冠军竞技场应援"
+msgstr "Champion Arena cheering"
+
+msgid "PASS 已遍历一圈"
+msgstr "All passes checked"
+
+msgid "PASS 无可领取奖励"
+msgstr "No PASS rewards available"
+
+msgid "珠宝歼灭"
+msgstr "Wipe Out with Gems"
+
+msgid "进入前哨基地"
+msgstr "Enter the Outpost"
+
+msgid "活动接管"
+msgstr "Resume current event"
+
+msgid "活动列表处理"
+msgstr "Process event list"
+
+msgid "活动商店"
+msgstr "Event Shop"
+
+msgid "活动成就奖励"
+msgstr "Event achievement rewards"
+
+msgid "活动每日任务奖励"
+msgstr "Daily event mission rewards"
+
+msgid "活动任务奖励"
+msgstr "Event mission rewards"
+
+msgid "每日免费礼包"
+msgstr "Free daily pack"
+
+msgid "每周免费礼包"
+msgstr "Free weekly pack"
+
+msgid "每月免费礼包"
+msgstr "Free monthly pack"
+
+msgid "活动 {event}"
+msgstr "Event · {event}"
+
+msgid "活动 {event} 小游戏"
+msgstr "Minigame · {event}"
+
+msgid "版本列表格式无效"
+msgstr "Invalid version list format"
+
+msgid "未找到 {file}"
+msgstr "File not found · {file}"
+
+msgid "检查更新超时"
+msgstr "Update check timed out"
+
+msgid "退出码 {code}"
+msgstr "Exit code {code}"
+
+msgid "缺少目标版本"
+msgstr "No target version selected"
+
+msgid "无法确认更新目录，请手动下载完整便携包"
+msgstr ""
+"Could not verify the update folder. Download the full portable package "
+"manually."
+
+# GUI · Messages
+msgid "点击前往日常任务设置"
+msgstr "Open daily task settings"
+
+msgid "活动任务"
+msgstr "Event missions"
+
+msgid "每周任务奖励"
+msgstr "Weekly mission rewards"
+
+msgid "主线任务奖励"
+msgstr "Main mission rewards"
+
+msgid "成就奖励"
+msgstr "Achievement rewards"
+
+msgid "每日任务奖励"
+msgstr "Daily mission rewards"
+
+msgid "进入大厅"
+msgstr "Enter lobby"
+
+msgid "未能进入游戏大厅，中止日常任务。"
+msgstr "Could not enter the lobby. Daily run stopped."
+
+msgid "日常开始。"
+msgstr "Daily run started."
+
+msgid "日常完成。"
+msgstr "Daily run complete."
+
+msgid "日常已结束，{detail}。"
+msgstr "Daily run finished. {detail}."
+
+msgid "{label}（{status}）"
+msgstr "{label} ({status})"
+
+msgid "极乐净土"
+msgstr "Elysion"
+
+msgid "米西利斯"
+msgstr "Missilis"
+
+msgid "泰特拉"
+msgstr "Tetra"
+
+msgid "朝圣者/超标准"
+msgstr "Pilgrim / Overspec"
+
+msgid "{number}号塔"
+msgstr "Tower {number}"
+
+msgid "今日企业塔战斗失败：{names}，请手动处理"
+msgstr ""
+"Today’s tower battles failed for {names}. Please finish them manually."
+
+msgid "以下活动即将结束（24小时内）：{names}"
+msgstr "Events ending within 24 hours: {names}"
+
+msgid "活动「{names}」即将结束（24小时内）"
+msgstr "“{names}” ends within 24 hours."
+
+msgid "Git 环境变量指定了其他仓库路径，请从便携包直接启动"
+msgstr ""
+"Git points to a different repository. Start the app directly from the "
+"portable package."
+
+msgid "检测到开发环境，请在独立便携包中更新"
+msgstr "Development environment detected. Update a separate portable copy."
+
+msgid "无法确认便携包版本，源码目录仅支持检查版本和手动下载"
+msgstr ""
+"Portable version unknown. Source checkouts support update checks and manual "
+"downloads only."
+
+msgid "便携包缺少 {name}，请手动下载完整包"
+msgstr ""
+"The portable package is missing {name}. Download the full package manually."
+
+msgid "便携包位于其他 Git 工作区内，请移至独立目录再更新"
+msgstr ""
+"Move the portable app outside the other Git working tree before updating."
+
+msgid "检测到 Git 工作树或外部仓库，无法在此目录更新"
+msgstr "Cannot update inside a Git worktree or external repository."
+
+msgid "无法确认 Git 工作区属于当前便携包"
+msgstr ""
+"Could not verify that this Git working tree belongs to the portable app."
+
+msgid "当前 Git 仓库并非由便携包更新器创建，请使用独立便携包"
+msgstr ""
+"This repository was not created by the updater. Use a separate portable "
+"copy."
+
+msgid "无法确认便携包目录的修改状态，已取消更新"
+msgstr "Update canceled. Could not check the portable folder for changes."
+
+msgid "便携包目录内有本地修改或未跟踪的文件，已取消更新"
+msgstr ""
+"Update canceled because the portable folder has local changes or untracked "
+"files."
+
+msgid "未找到 Git，请检查便携包内的 git 目录"
+msgstr "Git not found. Check the git folder in the portable package."
+
+msgid "Git 返回的版本列表格式无效"
+msgstr "Git returned an invalid version list."
+
+msgid "安装依赖失败（详见本窗口上方 pip 输出）"
+msgstr "Dependency installation failed. Check the pip output."
+
+msgid "Log"
+msgstr "Log"
+
+msgid "Warning"
+msgstr "Warning"
+
+msgid "Error"
+msgstr "Error"
+
+msgid "PASS"
+msgstr "PASS"
+
+msgid "STEP UP"
+msgstr "STEP UP"
+
+msgid "旧进程 {pid} 在 {seconds} 秒内没有退出"
+msgstr "Previous process {pid} did not exit within {seconds} s"
+
+msgid "下载 {version} 失败：{reason}"
+msgstr "Could not download {version} · {reason}"
+
+msgid "Git 获取版本列表失败 ({code}): {reason}"
+msgstr "Git could not fetch versions ({code}) · {reason}"
+
+msgid "切换代码失败：{reason}"
+msgstr "Could not switch versions · {reason}"
+
+msgid "网络不可达"
+msgstr "Network unreachable"
+
+msgid "未返回错误详情"
+msgstr "No error details returned"
+
+# GUI · Synthetic touch
+msgid "合成触控需要 Windows 10 1809 或更高版本"
+msgstr "Synthetic touch requires Windows 10 version 1809 or later."
+
+msgid "游戏窗口不可用或不在前台，已停止触控"
+msgstr ""
+"Touch input stopped because the game window is unavailable or in the "
+"background."
+
+msgid "触控设备已关闭"
+msgstr "The touch device is closed."
+
+msgid "触控线程不可用"
+msgstr "The touch input thread is unavailable."
+
+msgid "触控 {action} 超时，已取消后续输入"
+msgstr "Touch action {action} timed out. Further input was canceled."
+
+msgid "触控请求被中断"
+msgstr "The touch request was interrupted."
+
+msgid "无法启动触控线程: {error}"
+msgstr "Could not start the touch input thread: {error}"
+
+msgid "触控设备初始化超时"
+msgstr "Touch device initialization timed out."
+
+msgid "触控线程已更换"
+msgstr "The touch input thread was replaced."
+
+msgid "触控线程已停止"
+msgstr "The touch input thread stopped."
+
+msgid "合成触控失败: {error}"
+msgstr "Synthetic touch failed: {error}"
+
+msgid "触控 {action} 已过期"
+msgstr "Touch action {action} expired."
+
+msgid "无法确认触控线程的 DPI 坐标系"
+msgstr "Could not verify the DPI coordinate system for touch input."
+
+msgid "游戏窗口已切换或不在前台"
+msgstr "The game window changed or is no longer in the foreground."
+
+msgid "触控位置被其他窗口遮挡"
+msgstr "Another window is covering the touch location."
+
+msgid "触控位置超出游戏客户区"
+msgstr "The touch location is outside the game area."
+
+msgid "触控锚点窗口不可用或被遮挡"
+msgstr "The touch anchor window is unavailable or covered."
+
+msgid "触控手势已结束"
+msgstr "The touch gesture has ended."

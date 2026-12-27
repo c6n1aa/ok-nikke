@@ -15,11 +15,22 @@
 
 ## 待办
 
-### 1. 正式任务元数据词条（未开始，量大，一个任务一次提交）
+### 1. 正式任务与应用界面
 
-`DailyTask` / `HarvestTask` / `OutpostDefenseTask` / `CashShopTask` / `ShopTask` /
-`RecruitTask` / `OutpostTask` / `ArkTask` / `RaidTask` / `DebugTask` 的
-`name` / `description` / `default_config` / `config_description` / `config_type` 字符串。
+- [x] 工作台、任务、日常设置、软件设置、关于页和相关弹窗、启动提示、活动提醒，以及正式任务的名称、说明、选项和商品清单。
+- [x] [四语术语表](glossary.md)列出项目原值、显示译名和参考资料。游戏专有名词变更时同步维护。
+- [x] 对已登记的界面文本检查占位符及编译结果，验证多语言下原始配置值不变。
+- [ ] 用对应语言的客户端截图复核部分繁中礼品和活动限定商品全称。运行日志、外部错误、活动原名和历史更新日志按原文保留。
+
+在项目根目录运行下列命令，每个测试模块独立启动。
+
+```powershell
+$helper = '.agents\skills\ok-script-i18n\scripts\task_i18n_helper.py'
+.\.venv\Scripts\python.exe $helper check
+.\.venv\Scripts\python.exe $helper compile
+.\.venv\Scripts\python.exe -m unittest tests.TestGuiI18n
+.\.venv\Scripts\python.exe -m unittest tests.TestGuiWorkbench
+```
 
 ### 2. `ocr.po` 缺口（要客户端文案，不接受自译）
 
@@ -40,26 +51,7 @@
 - [ ] `screens.py` 关键词从「字符串全等」改为「正则部分匹配」后，确认无误命中（如 `咨询`）
 - [ ] 各任务 OCR pattern 在目标语言画面下是否命中
 
-### 5. 未纳入词条的 UI 文本（见 i18n 盘点，按需排期）
+### 5. 技术债
 
-- [ ] `src/ui/UpdateCard.py`、`src/ui/DailyTab.py` 的硬编码控件文本（需 `og.app.tr` 包裹）
-- [ ] `src/patches/`：`tasks_tab` 重置按钮与 InfoBar、`start_controller` 启动提示、
-      `basic_options` 选项文案、`notification_tab` 卡片描述
-- [ ] `src/update_config.py` 更新源文案、`src/config.py` 的 links
-- [ ] 日志 / 异常文案（可选，量大）
-
-### 6. 技术债
-
-- [ ] 技能脚本的「去空格变体」按 msgid 生成，中文基准下产生无用条目（`ok.po` 11 条）；
-      建议只对拉丁字母 msgid 生效
-- [x] OCR 结果反向归一化：评估结论为不需要（与 pattern 翻译冲突，详见提交记录）
-
-## 审核结论
-
-- 词条覆盖：`scan --task src/tasks/MyOneTimeTask.py` 的源串已全部进入 `en_US/ok.po`
-  （仅 `text` / `callback` 等 config_type 元数据键不翻）。
-- 已跑测试（逐文件独立进程，全绿）：`TestMain`、`TestScreenRecovery`、`TestScreenRegistryIntegrity`、
-  `TestShopTask`、`TestArkTask`、`TestOutpostTask`、`TestRecruitTask`、`TestCashShopTask`、
-  `TestDailyTask`、`TestDailySubtasks`、`TestExtrasTask`、`TestRaidTask`、`TestDebugTask`、
-  `TestBattleWait`、`TestFrameCache`、`TestRedDot`、`TestUpdateConfig`、`TestUpdateScript`、
-  `TestDailyLoginReward`、`TestNoticePopup`、`TestPopupBlankClose`、`TestRupeePopup`。
+- [ ] 技能脚本的去空格变体也会作用于英文 UI 词典。评估与框架的兼容性后再调整。
+- [x] OCR 结果无需反向归一化，以免与 pattern 翻译冲突。

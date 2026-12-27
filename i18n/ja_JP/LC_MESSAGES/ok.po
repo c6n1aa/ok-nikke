@@ -171,3 +171,1728 @@ msgstr "トリガータスクは run() を繰り返し呼び出します。"
 
 msgid "一般根据frame来判断是否需要运行"
 msgstr "通常は frame の内容で実行するかどうかを判断します。"
+
+# GUI · common
+msgid "收获"
+msgstr "報酬回収"
+
+msgid "歼灭"
+msgstr "一括殲滅"
+
+msgid "付费商店"
+msgstr "キャッシュショップ"
+
+msgid "商店"
+msgstr "ショップ"
+
+msgid "招募"
+msgstr "募集"
+
+msgid "前哨基地"
+msgstr "前哨基地"
+
+msgid "方舟"
+msgstr "アーク"
+
+msgid "Raid"
+msgstr "レイド"
+
+msgid "活动"
+msgstr "イベント"
+
+msgid "停止"
+msgstr "停止"
+
+msgid "失焦暂停"
+msgstr "非アクティブ"
+
+msgid "运行中"
+msgstr "実行中"
+
+msgid "切回游戏窗口后自动继续"
+msgstr "ゲームに戻ると自動で再開します"
+
+msgid "取消排队"
+msgstr "予約解除"
+
+msgid "加入队列"
+msgstr "予約"
+
+msgid "单独运行"
+msgstr "単独実行"
+
+msgid "日常设置"
+msgstr "日課設定"
+
+msgid "排队中"
+msgstr "待機中"
+
+# GUI · config_changes
+msgid "已设置"
+msgstr "設定済み"
+
+msgid "未设置"
+msgstr "未設定"
+
+msgid "开"
+msgstr "オン"
+
+msgid "关"
+msgstr "オフ"
+
+msgid "未选择商品"
+msgstr "商品未選択"
+
+msgid "恢复默认设置"
+msgstr "初期設定に戻す"
+
+msgid "取消"
+msgstr "キャンセル"
+
+# GUI · DailyTab
+msgid "加入日常"
+msgstr "日課に追加"
+
+msgid "日常任务不可用"
+msgstr "日課を利用できません"
+
+msgid "返回"
+msgstr "戻る"
+
+msgid "管理全部完成记录"
+msgstr "完了履歴を管理"
+
+msgid "选择任务"
+msgstr "タスク選択"
+
+msgid "返回工作台"
+msgstr "ホームに戻る"
+
+msgid "返回任务"
+msgstr "タスクに戻る"
+
+msgid "已加入 {count} / {total} 组"
+msgstr "{count} / {total} 件を登録"
+
+# GUI · Diagnostics
+msgid "导出日志"
+msgstr "ログを出力"
+
+msgid "压缩包仅保存在本机下载目录。日志可能含有本机路径，截图可能包含游戏账号信息。"
+msgstr ""
+"圧縮ファイルはこの PC "
+"のダウンロードフォルダーにのみ保存されます。ログにはファイルパス、スクリーンショットにはゲームアカウント情報が含まれる場合があります。"
+
+msgid "同时包含截图"
+msgstr "スクリーンショットを含める"
+
+msgid "导出到本机"
+msgstr "PC に保存"
+
+msgid "正在打包…"
+msgstr "圧縮中…"
+
+msgid "导出失败 · {error}"
+msgstr "出力に失敗しました · {error}"
+
+# GUI · Preferences
+msgid "软件设置"
+msgstr "アプリ設定"
+
+msgid "恢复软件默认设置"
+msgstr "アプリ設定を初期化"
+
+msgid "窗口与快捷键"
+msgstr "ウィンドウとショートカット"
+
+msgid "全局快捷键"
+msgstr "グローバルホットキー"
+
+msgid "通知"
+msgstr "通知"
+
+msgid "在系统托盘显示任务结束或出错提醒。"
+msgstr "タスクの終了時やエラー発生時に通知領域に表示します。"
+
+msgid "启动与连接"
+msgstr "起動と接続"
+
+msgid "选择或粘贴 .exe 或 .lnk 路径"
+msgstr ".exe または .lnk のパスを選択または貼り付け"
+
+msgid "应用路径"
+msgstr "パスを適用"
+
+msgid "清除启动器路径"
+msgstr "ランチャーのパスを削除"
+
+msgid "外观与语言"
+msgstr "外観と言語"
+
+msgid "应用主题"
+msgstr "テーマ"
+
+msgid "语言"
+msgstr "言語"
+
+msgid "应用重启后生效"
+msgstr "アプリの再起動後に反映"
+
+msgid "高级 · 框架选项"
+msgstr "詳細設定 · フレームワーク"
+
+msgid "其他设置"
+msgstr "その他の設定"
+
+msgid "截图方式"
+msgstr "キャプチャ方式"
+
+msgid "前往工作台"
+msgstr "ホームへ"
+
+msgid "更新源与镜像"
+msgstr "更新元とミラー"
+
+msgid "前往关于"
+msgstr "概要へ"
+
+msgid "点击清除按钮可移除已保存的路径。"
+msgstr "クリアボタンで保存済みのパスを削除できます。"
+
+msgid "未设置，可手动打开游戏。"
+msgstr "未設定です。ゲームを手動で起動できます。"
+
+msgid "请选择 .exe 或 .lnk 文件。"
+msgstr ".exe または .lnk ファイルを選択してください。"
+
+msgid "找不到文件，仍可手动打开游戏。"
+msgstr "ファイルが見つかりません。ゲームは手動で起動できます。"
+
+msgid "已设置启动器。"
+msgstr "ランチャーを設定しました。"
+
+msgid "按回车应用此路径。"
+msgstr "Enter キーでこのパスを適用します。"
+
+msgid "已保留原路径。"
+msgstr "元のパスを保持しました。"
+
+msgid "跟随系统"
+msgstr "システム設定に従う"
+
+msgid "保留任务、完成记录、截图方式及更新源。语言在重启后生效。"
+msgstr "タスク、完了履歴、キャプチャ方式、更新元は維持されます。言語の変更は再起動後に反映されます。"
+
+msgid "已调整 {count} 项"
+msgstr "{count} 件変更済み"
+
+msgid "自动"
+msgstr "自動"
+
+msgid "启动、暂停或恢复执行器。"
+msgstr "自動操作を開始、一時停止、再開します。"
+
+msgid "已关闭全局快捷键。"
+msgstr "グローバルホットキーは無効です。"
+
+# GUI · records
+msgid "友情点与邮箱"
+msgstr "ソーシャルポイントとメール"
+
+msgid "前哨基地歼灭"
+msgstr "前哨基地の一括殲滅"
+
+msgid "每日礼包"
+msgstr "デイリーパック"
+
+msgid "每周礼包"
+msgstr "ウィークリーパック"
+
+msgid "每月礼包"
+msgstr "マンスリーパック"
+
+msgid "普通商店"
+msgstr "一般ショップ"
+
+msgid "竞技场商店"
+msgstr "アリーナショップ"
+
+msgid "废铁商店"
+msgstr "鉄くずショップ"
+
+msgid "派遣"
+msgstr "派遣"
+
+msgid "咨询"
+msgstr "面談"
+
+msgid "突发剧情"
+msgstr "突発イベント"
+
+msgid "企业塔"
+msgstr "企業タワー"
+
+msgid "模拟室"
+msgstr "シミュレーションルーム"
+
+msgid "拦截战"
+msgstr "迎撃戦"
+
+msgid "新人竞技场"
+msgstr "ルーキーアリーナ"
+
+msgid "特殊竞技场"
+msgstr "スペシャルアリーナ"
+
+msgid "排名奖励"
+msgstr "ランキング報酬"
+
+msgid "冠军竞技场"
+msgstr "チャンピオンアリーナ"
+
+msgid "协同作战"
+msgstr "協同作戦"
+
+msgid "个人突袭"
+msgstr "ソロレイド"
+
+msgid "今日"
+msgstr "本日"
+
+msgid "本周"
+msgstr "今週"
+
+msgid "本月"
+msgstr "今月"
+
+msgid "完成记录"
+msgstr "完了履歴"
+
+msgid "仅选今日"
+msgstr "本日のみ"
+
+msgid "全选"
+msgstr "すべて選択"
+
+msgid "清除后任务可能重复执行。保留全部设置和已用珠宝额度。"
+msgstr "履歴を削除するとタスクが再実行される場合があります。設定とジュエルを使用した一括殲滅の回数は維持されます。"
+
+msgid "当前周期没有完成记录"
+msgstr "今期の完了履歴はありません"
+
+msgid "清除所选记录"
+msgstr "選択した履歴を削除"
+
+msgid "关闭"
+msgstr "閉じる"
+
+msgid "、"
+msgstr "、"
+
+msgid "已选 {count} 项    {names}"
+msgstr "{count} 件選択中    {names}"
+
+# GUI · ReleaseNotes
+msgid "最近发布 {version}"
+msgstr "最新リリース {version}"
+
+msgid "当前版本 {version}"
+msgstr "現在のバージョン {version}"
+
+msgid "此版本暂无更新日志。"
+msgstr "このバージョンの更新履歴はありません。"
+
+msgid "目标版本 {version}"
+msgstr "変更先のバージョン {version}"
+
+msgid "正在读取更新日志…"
+msgstr "更新履歴を読み込み中…"
+
+msgid "暂时无法获取该版本的更新日志。"
+msgstr "現在、このバージョンの更新履歴を取得できません。"
+
+# GUI · task_state
+msgid "使用珠宝歼灭次数"
+msgstr "ジュエルでの一括殲滅回数"
+
+msgid "歼灭次数 {count} 超出范围，本组将跳过"
+msgstr "一括殲滅の回数（{count}）が範囲外のためスキップします"
+
+msgid "珠宝歼灭每日上限 {count} 次（含手动）"
+msgstr "ジュエルでの一括殲滅は 1 日 {count} 回まで（手動分を含む）"
+
+msgid "仅免费歼灭"
+msgstr "無料の一括殲滅のみ"
+
+msgid "免费礼包 · STEP UP、每日、每周、每月"
+msgstr "無料パック · STEP UP、毎日、毎週、毎月"
+
+msgid "优先购买列"
+msgstr "購入優先順"
+
+msgid "废铁骨架优先购买列"
+msgstr "スクラップボーンの購入順"
+
+msgid "破碎核心货币购买列"
+msgstr "壊れたコアの購入順"
+
+msgid "普通"
+msgstr "一般"
+
+msgid "竞技场（{count} 种）"
+msgstr "アリーナ（{count} 種）"
+
+msgid "废铁（{count} 种）"
+msgstr "鉄くず（{count} 種）"
+
+msgid "BOSS选择"
+msgstr "ボス選択"
+
+msgid "异常拦截队伍配置"
+msgstr "ボス別の部隊設定"
+
+msgid "异常"
+msgstr "異常個体"
+
+msgid "{boss} · {team} 队"
+msgstr "{boss} · 部隊 {team}"
+
+msgid "特殊"
+msgstr "特殊個体"
+
+msgid "特殊拦截战"
+msgstr "迎撃戦（特殊個体）"
+
+msgid "拦截战已跳过"
+msgstr "迎撃戦スキップ"
+
+msgid "企业塔撤退"
+msgstr "企業タワー撤退"
+
+msgid "关闭自动爬塔"
+msgstr "自動攻略を無効化"
+
+msgid "竞技场"
+msgstr "アリーナ"
+
+msgid "收取排名奖励"
+msgstr "ランキング報酬受取"
+
+msgid "快速咨询"
+msgstr "クイック面談"
+
+msgid "只咨询星标"
+msgstr "お気に入りのみ"
+
+msgid "签到"
+msgstr "ログインボーナス"
+
+msgid "剧情"
+msgstr "ストーリー"
+
+msgid "扫荡"
+msgstr "クイック戦闘"
+
+msgid "扫荡 {stage}"
+msgstr "{stage} をクイック戦闘"
+
+msgid "扫荡关卡"
+msgstr "周回ステージ"
+
+msgid "挑战"
+msgstr "チャレンジ"
+
+msgid "任务"
+msgstr "タスク"
+
+msgid "小游戏"
+msgstr "ミニゲーム"
+
+msgid "活动免费招募"
+msgstr "イベント無料募集"
+
+msgid "活动免费"
+msgstr "イベント無料枠"
+
+msgid "友情点招募"
+msgstr "ソーシャルポイント募集"
+
+msgid "友情点"
+msgstr "ソーシャルポイント"
+
+msgid "折扣普通招募"
+msgstr "一般募集の割引"
+
+msgid "折扣招募 150 钻"
+msgstr "割引募集 150 ジュエル"
+
+msgid "收获友情点"
+msgstr "ソーシャルポイント受取"
+
+msgid "收取邮箱"
+msgstr "メール報酬受取"
+
+msgid "邮箱"
+msgstr "メール"
+
+msgid "异常拦截战"
+msgstr "迎撃戦（異常個体）"
+
+msgid "不执行"
+msgstr "オフ"
+
+msgid "日历未知"
+msgstr "日程不明"
+
+msgid "开放中"
+msgstr "開催中"
+
+msgid "稍后开放"
+msgstr "本日開催予定"
+
+msgid "未开放"
+msgstr "未開催"
+
+msgid "打开应用后尝试连接游戏"
+msgstr "アプリ起動時にゲームに接続します"
+
+msgid "打开应用后等待手动连接"
+msgstr "アプリ起動後は手動接続を待ちます"
+
+msgid "首次连接新进程时运行一次日常"
+msgstr "ゲームの新しいプロセスに初めて接続したときだけ日課を実行します"
+
+msgid "连接成功后手动选任务"
+msgstr "接続後に手動でタスクを選びます"
+
+msgid "{launch}，{connected}。"
+msgstr "{launch}。{connected}。"
+
+msgid "正在连接"
+msgstr "接続中"
+
+msgid "未连接"
+msgstr "未接続"
+
+msgid "已连接"
+msgstr "接続済み"
+
+msgid "已检测到游戏"
+msgstr "ゲーム検出済み"
+
+msgid "仅领取任务奖励"
+msgstr "ミッション報酬のみ受取"
+
+msgid "收尾领取任务奖励，再收取 PASS"
+msgstr "最後にミッション報酬、続いて PASS 報酬を受け取ります"
+
+msgid "收尾领取任务奖励"
+msgstr "最後にミッション報酬を受け取ります"
+
+msgid "折扣普通招募 150 钻"
+msgstr "一般募集の割引 150 ジュエル"
+
+msgid "无启用项"
+msgstr "すべて無効"
+
+msgid "当前步骤"
+msgstr "現在のステップ"
+
+msgid "已完成"
+msgstr "完了"
+
+msgid "待执行"
+msgstr "未実行"
+
+msgid "手动暂停"
+msgstr "一時停止"
+
+msgid "正在连接游戏"
+msgstr "ゲームに接続中"
+
+msgid "日常任务"
+msgstr "日課"
+
+msgid "已手动暂停"
+msgstr "手動で一時停止しました"
+
+msgid "正在准备任务"
+msgstr "タスクを準備中"
+
+msgid "执行失败"
+msgstr "実行失敗"
+
+msgid "未完成"
+msgstr "未完了"
+
+msgid "已停止"
+msgstr "停止済み"
+
+msgid "已结束 · 部分项目未完成"
+msgstr "終了 · 一部未完了"
+
+msgid "已结束"
+msgstr "終了"
+
+msgid "暂停"
+msgstr "一時停止"
+
+msgid "继续"
+msgstr "再開"
+
+msgid "等待游戏前台"
+msgstr "ゲームの復帰待ち"
+
+msgid "继续队列"
+msgstr "キューを再開"
+
+msgid "正在启动"
+msgstr "起動中"
+
+msgid "启动并连接"
+msgstr "起動して接続"
+
+msgid "连接游戏"
+msgstr "ゲームに接続"
+
+msgid "开始日常"
+msgstr "日課を開始"
+
+# GUI · TaskBoard
+msgid "查看领取状态"
+msgstr "受取状況を確認"
+
+msgid "任务设置"
+msgstr "タスク設定"
+
+msgid "已加入日常"
+msgstr "日課に登録済み"
+
+msgid "未加入日常"
+msgstr "日課に未登録"
+
+msgid "单项任务"
+msgstr "個別タスク"
+
+msgid "日常加入队列"
+msgstr "日課を予約"
+
+msgid "取消日常排队"
+msgstr "日課の予約を解除"
+
+msgid "执行信息"
+msgstr "実行情報"
+
+# GUI · TaskEditor
+msgid "拦截战模式"
+msgstr "迎撃戦モード"
+
+msgid "异常个体拦截战"
+msgstr "迎撃戦（異常個体）"
+
+msgid "两种模式均已开启，本次跳过拦截战"
+msgstr "両方が有効なため迎撃戦をスキップします"
+
+msgid "保留 BOSS 和队伍设置"
+msgstr "ボスと部隊の設定を維持"
+
+msgid "当前 · {boss}"
+msgstr "選択中 · {boss}"
+
+msgid "恢复本组默认设置"
+msgstr "このグループを初期化"
+
+msgid "企业塔与模拟室"
+msgstr "タワー・シミュレーション"
+
+msgid "全部"
+msgstr "すべて"
+
+msgid "免费礼包"
+msgstr "無料パック"
+
+msgid "只进行快速战斗"
+msgstr "クイック戦闘のみ"
+
+msgid "无快速战斗时跳过。关闭后将改用普通自动战斗。"
+msgstr "クイック戦闘ができない場合はスキップします。オフの場合は通常のオート戦闘に切り替えます。"
+
+msgid "原值未生效"
+msgstr "元の値は無効"
+
+msgid "恢复「{task}」默认设置"
+msgstr "「{task}」の設定を初期化"
+
+msgid "保留是否加入日常、完成记录和其他组的设置。"
+msgstr "日課への登録、完了履歴、他のグループの設定は維持されます。"
+
+msgid "完成记录（{count}）"
+msgstr "完了履歴（{count}）"
+
+msgid "日常和单独运行共用以下设置。"
+msgstr "日課と単独実行で共通の設定です。"
+
+msgid "仅单独运行，不参与日常。"
+msgstr "日課には含まれず、単独でのみ実行します。"
+
+msgid "仅领取以下免费礼包，不购买付费商品。"
+msgstr "以下の無料パックのみを受け取ります。有料商品は購入しません。"
+
+msgid "已领取"
+msgstr "受取済み"
+
+msgid "原值 {count} 超出 0–10 范围，本组将跳过。"
+msgstr "保存値 {count} が 0～10 の範囲外のため、このグループはスキップされます。"
+
+msgid "剧情与扫荡共用门票，优先剧情。"
+msgstr "ストーリーとクイック戦闘はチケットを共有し、ストーリーを優先します。"
+
+msgid "日常在领取任务奖励后收取 PASS。"
+msgstr "日課ではミッション報酬の後に PASS 報酬を受け取ります。"
+
+msgid "任务执行或排队期间设置已锁定。"
+msgstr "実行中や予約中は設定を変更できません。"
+
+msgid "当前使用队伍 {team}"
+msgstr "部隊 {team} を使用中"
+
+# GUI · UpdateCard
+msgid "检查更新"
+msgstr "更新を確認"
+
+msgid "更新"
+msgstr "更新"
+
+msgid "手动下载"
+msgstr "手動ダウンロード"
+
+msgid "未知"
+msgstr "不明"
+
+msgid "点击「检查更新」获取可用版本"
+msgstr "「更新を確認」で利用可能なバージョンを取得します。"
+
+msgid "上次更新到 {target} 失败：{reason}（详见 logs/update.log；可重新点「检查更新」再试）"
+msgstr ""
+"前回の {target} への更新に失敗しました（{reason}）。詳細は logs/update.log "
+"を確認し、「更新を確認」で再試行してください。"
+
+msgid "目标版本"
+msgstr "変更先"
+
+msgid "应用更新源"
+msgstr "更新元"
+
+msgid "Pip 镜像源"
+msgstr "pip ミラー"
+
+msgid "正在检查更新…"
+msgstr "更新を確認中…"
+
+msgid "未配置"
+msgstr "未設定"
+
+msgid ""
+"将把 ok-nikke 从 {current} 切换到 {target}。\n"
+"\n"
+"{action}过程会联网拉取代码，必要时重装依赖；完成后应用会自动重启。\n"
+"期间请不要关闭电源或手动结束进程。"
+msgstr ""
+"ok-nikke を {current} から {target} に切り替えます。\n"
+"\n"
+"{action}中はネットワークからコードを取得し、必要に応じて依存パッケージを再インストールします。完了後にアプリが自動で再起動します。\n"
+"電源を切ったり、プロセスを強制終了したりしないでください。"
+
+msgid "降级"
+msgstr "ダウングレード"
+
+msgid "确认更新"
+msgstr "更新の確認"
+
+msgid "确认降级"
+msgstr "ダウングレードの確認"
+
+msgid "正在检查便携包目录…"
+msgstr "ポータブル版のフォルダーを確認中…"
+
+msgid "启动更新失败：{error}"
+msgstr "更新を開始できませんでした（{error}）"
+
+msgid "正在{action}到 {target}，应用即将自动重启…"
+msgstr "{target} に{action}中です。まもなく自動で再起動します…"
+
+msgid "检查更新失败：{error}"
+msgstr "更新の確認に失敗しました（{error}）"
+
+msgid "未获取到任何正式版本"
+msgstr "正式版が見つかりません"
+
+msgid "发现新版本 {version}，可在「关于 → 应用更新」一键升级。"
+msgstr "新バージョン {version} を「概要 → アプリの更新」からインストールできます。"
+
+msgid "ok-nikke 更新"
+msgstr "ok-nikke の更新"
+
+msgid "发现新版本 {version}"
+msgstr "新バージョン {version} があります"
+
+msgid "已是最新正式版；预发布 {version} 不参与提示，需要请到 Release 页手动下载"
+msgstr ""
+"最新の正式版です。プレリリース版 {version} は通知対象外です。必要な場合は Releases から手動でダウンロードしてください。"
+
+msgid "已是最新版本"
+msgstr "最新バージョンです"
+
+msgid "当前版本"
+msgstr "現在のバージョン"
+
+msgid "当前已是 {target}。"
+msgstr "すでに {target} を使用しています。"
+
+msgid "{action}后将重启应用    {current} → {target}"
+msgstr "{action}後に再起動    {current} → {target}"
+
+msgid "任务结束后可切换版本"
+msgstr "タスクの終了後にバージョンを切り替えられます。"
+
+msgid "应用更新源已切换为「{channel}」，请重新检查更新"
+msgstr "更新元を「{channel}」に変更しました。もう一度更新を確認してください。"
+
+msgid "Pip 镜像源已切换为「{index}」，下次更新重装依赖时生效"
+msgstr "pip ミラーを「{index}」に変更しました。次の更新で依存パッケージを再インストールする際に反映されます。"
+
+msgid "更新源配置写入失败（configs/update.json）"
+msgstr "更新元の設定を保存できません（configs/update.json）"
+
+# GUI · Workbench
+msgid "WGC  ·  推荐"
+msgstr "WGC  ·  推奨"
+
+msgid "BitBlt RenderFull  ·  兼容"
+msgstr "BitBlt RenderFull  ·  互換"
+
+msgid "BitBlt  ·  旧版"
+msgstr "BitBlt  ·  旧方式"
+
+msgid "运行任务时自动检查窗口尺寸"
+msgstr "タスク実行時にウィンドウサイズを自動確認"
+
+msgid "运行时尝试调整至 1600 × 900"
+msgstr "実行時に 1600 × 900 への変更を試みます"
+
+msgid "建议使用 16:9 窗口"
+msgstr "16:9 のウィンドウを推奨"
+
+msgid "16:9 · 分辨率符合要求"
+msgstr "16:9 · 対応解像度"
+
+msgid "查看任务"
+msgstr "タスクを表示"
+
+msgid "{done} / {total} 组完成"
+msgstr "{done} / {total} 件完了"
+
+msgid "今日日常进度"
+msgstr "本日の日課"
+
+msgid "活动与限时挑战"
+msgstr "イベントと期間限定チャレンジ"
+
+msgid "{time} 更新"
+msgstr "{time} 更新"
+
+msgid "本地日历已过期"
+msgstr "カレンダーの期限切れ"
+
+msgid "暂无本地日历"
+msgstr "カレンダー未取得"
+
+msgid "限时活动"
+msgstr "期間限定イベント"
+
+msgid "剩余 {count} 分钟"
+msgstr "残り {count} 分"
+
+msgid "剩余 {count} 小时"
+msgstr "残り {count} 時間"
+
+msgid "{time} 结束"
+msgstr "{time} 終了"
+
+msgid "任务已关闭"
+msgstr "タスク無効"
+
+msgid "仅单独运行"
+msgstr "単独実行のみ"
+
+msgid "NIKKE 电脑版"
+msgstr "PC 版 NIKKE"
+
+msgid "截图"
+msgstr "スクリーンショット"
+
+msgid "刷新游戏窗口"
+msgstr "ゲームウィンドウを再検出"
+
+msgid "游戏窗口"
+msgstr "ゲームウィンドウ"
+
+msgid "交互方式"
+msgstr "操作方式"
+
+msgid "前往启动与连接设置"
+msgstr "起動と接続の設定を開く"
+
+msgid "失焦时自动暂停，切回游戏后继续。"
+msgstr "ゲームから離れると自動で一時停止し、戻ると再開します。"
+
+msgid "排障与日志"
+msgstr "トラブル対処とログ"
+
+msgid "刷新"
+msgstr "再検出"
+
+msgid "等待游戏窗口"
+msgstr "ゲームウィンドウ待ち"
+
+msgid "可手动打开游戏或设置启动器"
+msgstr "ゲームを起動するかランチャーを設定してください"
+
+msgid "已配置启动器"
+msgstr "ランチャー設定済み"
+
+msgid "尚未设置启动器"
+msgstr "ランチャー未設定"
+
+msgid "选择启动器"
+msgstr "ランチャーを選択"
+
+msgid "新连接后自动日常"
+msgstr "新規接続時に日課を実行"
+
+msgid "新连接后手动选任务"
+msgstr "接続後にタスクを選択"
+
+msgid "启动执行器后可使用 OCR"
+msgstr "自動操作の開始後に OCR を利用できます"
+
+msgid "识别游戏画面并记录结果"
+msgstr "ゲーム画面を認識して結果を記録します"
+
+msgid "启动执行器"
+msgstr "自動操作を開始"
+
+msgid "暂停执行器"
+msgstr "自動操作を一時停止"
+
+msgid "恢复执行器"
+msgstr "自動操作を再開"
+
+msgid "全局快捷键已关闭"
+msgstr "ホットキー無効"
+
+msgid "前台触控  ·  SyntheticTouch"
+msgstr "前面タッチ  ·  SyntheticTouch"
+
+# GUI · about_update
+msgid "更新日志"
+msgstr "更新履歴"
+
+msgid "网站"
+msgstr "ウェブサイト"
+
+# GUI · basic_options
+msgid "启动器路径"
+msgstr "ランチャーのパス"
+
+msgid "启动游戏后自动启动日常"
+msgstr "ゲーム起動後に日課を自動実行"
+
+msgid "选择 NIKKE 启动器文件"
+msgstr "NIKKE ランチャーを選択"
+
+msgid "NIKKE 启动器 (*.exe *.lnk);;所有文件 (*)"
+msgstr "NIKKE ランチャー (*.exe *.lnk);;すべてのファイル (*)"
+
+msgid "可选择启动器或其快捷方式，也可以手动打开游戏。"
+msgstr "ランチャーかショートカットを選択します。手動起動も可能です。"
+
+msgid "游戏已打开时直接尝试连接。"
+msgstr "ゲームが起動済みならそのまま接続を試みます。"
+
+msgid "关闭主窗口后继续在后台运行。"
+msgstr "メイン画面を閉じてもバックグラウンドで動作します。"
+
+msgid "检测到游戏退出后关闭 ok-nikke。"
+msgstr "ゲームの終了を検出したら ok-nikke を閉じます。"
+
+msgid "连接游戏后按“日常设置”自动执行一次。手动启动其他任务时不触发。"
+msgstr "接続後に「日課設定」に従って一度実行します。別のタスクを手動で開始した場合は実行しません。"
+
+msgid "单位为毫秒。当前没有注册后台触发任务。"
+msgstr "単位はミリ秒です。バックグラウンドのトリガーは未登録です。"
+
+msgid "当前 OCR 使用 CPU，此选项不会切换 OCR 后端。"
+msgstr "現在の OCR は CPU を使用します。この設定では OCR の処理方式は変わりません。"
+
+# GUI · config_controls
+msgid "编辑清单"
+msgstr "リスト編集"
+
+# GUI · main_window
+msgid "显示主窗口"
+msgstr "メイン画面を表示"
+
+msgid "停止任务"
+msgstr "タスクを停止"
+
+msgid "查看日志"
+msgstr "ログを表示"
+
+msgid "工作台"
+msgstr "ホーム"
+
+# GUI · notification_tab
+msgid "活动结束提醒"
+msgstr "イベント終了通知"
+
+msgid "启动时刷新日历，在应用内提醒 24 小时内结束的活动。"
+msgstr "起動時にカレンダーを更新し、24 時間以内に終了するイベントをアプリ内で通知します。"
+
+msgid "任务结束/出错的通知渠道与「活动即将结束」启动提醒开关"
+msgstr "タスク終了・エラー通知とイベント終了のリマインダー"
+
+# GUI · runtime
+msgid "游戏窗口失去焦点，任务已暂停，切回游戏窗口后自动继续。"
+msgstr "ゲームが非アクティブになったため一時停止しました。ゲームに戻ると自動で再開します。"
+
+# GUI · start_controller
+msgid "正在取消连接"
+msgstr "接続をキャンセル中"
+
+msgid "正在检测游戏窗口"
+msgstr "ゲームウィンドウを検出中"
+
+msgid "PC版本需要管理员权限，请以管理员身份重新启动本程序!"
+msgstr "PC 版には管理者権限が必要です。管理者としてアプリを再起動してください。"
+
+msgid "未配置启动器路径，可在设置的「启动与连接」中选择，或手动打开游戏。"
+msgstr "ランチャーが未設定です。設定の「起動と接続」で選択するか、ゲームを手動で起動してください。"
+
+msgid "正在等待游戏窗口就绪"
+msgstr "ゲームウィンドウの準備待ち"
+
+msgid "正在打开启动器"
+msgstr "ランチャーを起動中"
+
+msgid "启动器路径无效，可在设置的「启动与连接」中重新选择。"
+msgstr "ランチャーのパスが無効です。設定の「起動と接続」で選び直してください。"
+
+msgid "启动器启动失败，请手动启动游戏!"
+msgstr "ランチャーを起動できません。ゲームを手動で起動してください。"
+
+msgid "正在等待启动器窗口"
+msgstr "ランチャーの表示待ち"
+
+msgid "正在等待启动器加载"
+msgstr "ランチャーの読み込み待ち"
+
+msgid "启动器窗口未找到，请手动启动游戏!"
+msgstr "ランチャーの画面が見つかりません。ゲームを手動で起動してください。"
+
+msgid "启动器界面未加载完成，请手动启动游戏!"
+msgstr "ランチャーの読み込みが完了しません。ゲームを手動で起動してください。"
+
+msgid "正在识别启动按钮"
+msgstr "起動ボタンを検出中"
+
+msgid "启动器已关闭但游戏未启动，请手动启动游戏!"
+msgstr "ゲーム起動前にランチャーが閉じました。ゲームを手動で起動してください。"
+
+msgid "已多次点击启动按钮但游戏未启动，请手动启动游戏!"
+msgstr "起動ボタンを複数回押しても起動しません。ゲームを手動で起動してください。"
+
+msgid "启动按钮未找到，请检查是否已经登录以及网络环境"
+msgstr "起動ボタンが見つかりません。ログイン状態と通信環境を確認してください。"
+
+msgid "正在等待游戏启动"
+msgstr "ゲームの起動待ち"
+
+msgid "模拟点击启动器失败: {error}"
+msgstr "ランチャーをクリックできませんでした（{error}）"
+
+msgid "游戏已连接"
+msgstr "ゲームに接続しました"
+
+msgid "取消连接"
+msgstr "接続をキャンセル"
+
+msgid "{count} 秒"
+msgstr "{count} 秒"
+
+# GUI · startup_splash
+msgid "正在加载工作台…"
+msgstr "ホームを読み込み中…"
+
+msgid "正在加载触发器…"
+msgstr "トリガーを読み込み中…"
+
+msgid "正在加载任务列表…"
+msgstr "タスク一覧を読み込み中…"
+
+msgid "正在加载定时任务…"
+msgstr "予約タスクを読み込み中…"
+
+msgid "正在加载日常设置…"
+msgstr "日課設定を読み込み中…"
+
+msgid "正在加载设置…"
+msgstr "設定を読み込み中…"
+
+msgid "正在加载关于页面…"
+msgstr "概要を読み込み中…"
+
+msgid "正在加载界面…"
+msgstr "画面を読み込み中…"
+
+msgid "正在启动，请稍候…"
+msgstr "起動中です。しばらくお待ちください…"
+
+# GUI · config
+msgid "ok-nikke 是非官方开源工具。使用自动化功能可能导致游戏账号受限或封禁，请自行评估风险。"
+msgstr ""
+"ok-nikke "
+"は非公式のオープンソースツールです。自動操作によりゲームアカウントが制限または停止される場合があります。リスクを理解したうえでご利用ください。"
+
+# GUI · update_config
+msgid "自动（按系统语言）"
+msgstr "自動（システム言語）"
+
+msgid "CNB 镜像"
+msgstr "CNB ミラー"
+
+msgid "官方 PyPI"
+msgstr "公式 PyPI"
+
+msgid "清华镜像"
+msgstr "清華大学ミラー"
+
+msgid "阿里云镜像"
+msgstr "Alibaba Cloud ミラー"
+
+msgid "腾讯云镜像"
+msgstr "Tencent Cloud ミラー"
+
+# GUI · ArkTask
+msgid "执行企业塔/模拟室/拦截战/竞技场相关任务"
+msgstr "企業タワー、シミュレーションルーム、迎撃戦、アリーナのタスクを実行します。"
+
+msgid "克拉肯"
+msgstr "クラーケン"
+
+msgid "镜像容器"
+msgstr "ミラーコンテナ"
+
+msgid "茵迪维利亚"
+msgstr "インディビリア"
+
+msgid "过激派"
+msgstr "ウルトラ"
+
+msgid "死神"
+msgstr "ハーベスター"
+
+msgid "对手选择策略"
+msgstr "対戦相手の選択"
+
+msgid "是否执行企业塔(无限之塔)子流程"
+msgstr "トライブタワーの企業タワーに挑戦します。"
+
+msgid "进入战斗后自动撤退，适合只完成日常任务而不需要爬塔的指挥官"
+msgstr "戦闘開始後すぐに撤退します。階層を進めずにデイリーミッションだけ達成したい場合に使用します。"
+
+msgid "使用立即完成-快速模拟，通关模拟室流程"
+msgstr "クイックシミュレーションで即時クリアします。"
+
+msgid "进行特殊拦截战(与异常拦截战互斥，不可同时开启)"
+msgstr "迎撃戦（特殊個体）を実行します。異常個体とは併用できません。"
+
+msgid "使用快速战斗进行异常个体拦截战扫荡(与拦截战互斥，不可同时开启)"
+msgstr "迎撃戦（異常個体）をクイック戦闘で周回します。特殊個体とは併用できません。"
+
+msgid ""
+"开启后<b>只进行每周快速战斗</b>，不可进行快速战斗时跳过拦截战任务流程(建议每周手动打一次，后续使用快速战斗进行扫荡)<br/>关闭后<b>当快速战斗不可用时</b>，将进行<b>普通自动战斗</b>"
+msgstr ""
+"オンの場合は<b>毎週のクイック戦闘のみ</b>を使用し、利用できない場合は迎撃戦をスキップします。週に一度は手動で挑戦してください。<br/>オフの場合は<b>クイック戦闘が使えないとき</b>に<b>通常のオート戦闘</b>を行います。"
+
+msgid "选择异常个体"
+msgstr "異常個体を選択します。"
+
+msgid "异常个体对应队伍选择，关闭则固定使用队伍1"
+msgstr "異常個体ごとに部隊を指定します。オフの場合は部隊 1 を使用します。"
+
+msgid "异常个体「克拉肯」使用的队伍"
+msgstr "異常個体「クラーケン」用の部隊"
+
+msgid "异常个体「镜像容器」使用的队伍"
+msgstr "異常個体「ミラーコンテナ」用の部隊"
+
+msgid "异常个体「茵迪维利亚」使用的队伍"
+msgstr "異常個体「インディビリア」用の部隊"
+
+msgid "异常个体「过激派」使用的队伍"
+msgstr "異常個体「ウルトラ」用の部隊"
+
+msgid "异常个体「死神」使用的队伍"
+msgstr "異常個体「ハーベスター」用の部隊"
+
+msgid "使用每天5次的免费战斗(启用此功能请先配置好队伍)"
+msgstr "毎日 5 回の無料戦闘を行います。事前に部隊を編成してください。"
+
+msgid "优先选择稳定战力压制的对手(<b>己方战力 * 0.846 > 对手战力</b>)；关闭则固定选择最下面的对手"
+msgstr "<b>自分の戦闘力 × 0.846 > 相手の戦闘力</b>を満たす相手を優先します。オフの場合は一番下の相手を選びます。"
+
+msgid "收取特殊竞技场累计奖励"
+msgstr "スペシャルアリーナの累積報酬を受け取ります。"
+
+msgid "冠军竞技场自动应援"
+msgstr "チャンピオンアリーナで自動応援します。"
+
+msgid "进入排名界面领取排名奖励"
+msgstr "ランキング画面で報酬を受け取ります。"
+
+# GUI · CashShopTask
+msgid "STEP UP 免费礼包"
+msgstr "STEP UP 無料パック"
+
+msgid "每日"
+msgstr "デイリー"
+
+msgid "每周"
+msgstr "ウィークリー"
+
+msgid "每月"
+msgstr "マンスリー"
+
+msgid "自动领取付费商店中STEP UP/每日/每周/每月的免费礼包。"
+msgstr "キャッシュショップで STEP UP とデイリー、ウィークリー、マンスリーの無料パックを受け取ります。"
+
+# GUI · DailyTask
+msgid "日常"
+msgstr "日課"
+
+msgid "按日常任务设置进行自动化操作。"
+msgstr "日課設定に従って自動実行します。"
+
+msgid "是否执行收获（友情点、邮箱、PASS）。"
+msgstr "ソーシャルポイント、メール、PASS 報酬を受け取ります。"
+
+msgid "是否执行前哨基地歼灭。"
+msgstr "前哨基地で一括殲滅を行います。"
+
+msgid "是否执行付费商店免费礼包领取（STEP UP/每日/每周/每月）。"
+msgstr "キャッシュショップで STEP UP、毎日、毎週、毎月の無料パックを受け取ります。"
+
+msgid "是否执行商店购买（普通/竞技场/废铁）。"
+msgstr "一般、アリーナ、鉄くずの各ショップで購入します。"
+
+msgid "是否执行招募（活动免费/友情点/折扣普通招募）。"
+msgstr "イベント無料募集、ソーシャルポイント募集、割引の一般募集を行います。"
+
+msgid "是否执行前哨基地（派遣/咨询）。"
+msgstr "前哨基地で派遣と面談を行います。"
+
+msgid "是否执行方舟（企业塔/模拟室/拦截战/竞技场）。"
+msgstr "アークで企業タワー、シミュレーションルーム、迎撃戦、アリーナに挑戦します。"
+
+msgid "是否执行限时挑战活动（协同作战/个人突袭）。"
+msgstr "期間限定の協同作戦とソロレイドを実行します。"
+
+msgid "是否执行限时活动（签到/剧情/挑战/任务）。"
+msgstr "期間限定イベントのログインボーナス、ストーリー、チャレンジ、ミッションを実行します。"
+
+msgid "前往日常设置"
+msgstr "日課設定を開く"
+
+# GUI · DebugTask
+msgid "调试"
+msgstr "デバッグ"
+
+msgid "实机调试：在开发工具 tab 中按需调用各调试方法。"
+msgstr "開発者ツールのタブから実機デバッグ用のメソッドを実行できます。"
+
+# GUI · EventTask
+msgid "自动处理限时活动，活动首次开放时需手动进入并配队（剧情(BETA)/扫荡/挑战/任务/签到印章/小游戏）。"
+msgstr ""
+"期間限定イベントのストーリー（ベータ）、周回、チャレンジ、ミッション、スタンプ、ミニゲームを自動実行します。初回は手動でイベントに入り、部隊を編成してください。"
+
+msgid "剧情模式"
+msgstr "ストーリーモード"
+
+msgid "收取活动签到印章奖励。"
+msgstr "イベントのログインスタンプ報酬を受け取ります。"
+
+msgid "自动推进活动剧情关卡（BETA）。"
+msgstr "イベントのストーリーを自動で進めます（ベータ版）。"
+
+msgid "对可重复通关的关卡执行快速战斗扫荡。扫荡与剧情共用门票，流程固定先推图后扫荡。"
+msgstr "周回可能なステージでクイック戦闘を行います。チケットはストーリーと共通で、先にストーリーを進めます。"
+
+msgid "扫荡目标关卡（1-11/1-09/1-07 为大多数活动都存在的可重复关卡）。"
+msgstr "周回先を選択します。多くのイベントでは 1-11、1-09、1-07 を周回できます。"
+
+msgid "执行活动挑战关卡。"
+msgstr "イベントのチャレンジステージに挑戦します。"
+
+msgid "领取活动任务奖励。"
+msgstr "イベントミッション報酬を受け取ります。"
+
+msgid "购买活动商店商品（v1 暂不启用）。"
+msgstr "イベントショップで購入します（v1 では無効）。"
+
+msgid "游玩活动内置小游戏：点位刷分到达标分数后快速完成结束本局，并领取小游戏任务奖励；当期活动的小游戏未支持时自动跳过。"
+msgstr "タップで目標スコアに達したらすぐにラウンドを終了し、ミニゲームのミッション報酬を受け取ります。未対応の場合はスキップします。"
+
+msgid "剧情关卡难度（v1 仅支持普通）。"
+msgstr "ストーリーの難易度（v1 ではノーマルのみ）。"
+
+# GUI · HarvestTask
+msgid "收取友情点、邮箱与PASS奖励。"
+msgstr "ソーシャルポイント、メール、PASS 報酬を受け取ります。"
+
+msgid "是否点击好友送礼并收取友情点。"
+msgstr "フレンドとソーシャルポイントを贈り合います。"
+
+msgid "是否收取邮箱中的奖励。"
+msgstr "メールの報酬を受け取ります。"
+
+msgid "是否收取PASS（活动/任务通行证）奖励。"
+msgstr "イベントパスとミッションパスの報酬を受け取ります。"
+
+# GUI · OutpostDefenseTask
+msgid "防御前哨基地进行收菜，可选使用珠宝追加次数。"
+msgstr "前哨基地防衛の報酬を受け取ります。必要に応じてジュエルで一括殲滅を追加できます。"
+
+msgid "每个游戏日使用珠宝歼灭的总上限（含手动），0 表示仅免费。清除完成状态不重置额度。"
+msgstr "ゲーム内の 1 日にジュエルで行う一括殲滅の上限です（手動分を含む）。0 は無料分のみ。完了履歴を削除しても使用回数はリセットされません。"
+
+# GUI · OutpostTask
+msgid "执行派遣/咨询/突发剧情任务"
+msgstr "派遣、面談、突発イベントを実行します。"
+
+msgid "补齐咨询日志"
+msgstr "面談記録を埋める"
+
+msgid "每日派遣与领取"
+msgstr "毎日派遣を行い、報酬を受け取ります。"
+
+msgid "执行每日咨询"
+msgstr "毎日面談します。"
+
+msgid "清理突发剧情"
+msgstr "突発イベントを消化します。"
+
+msgid "只对星标的妮姬进行咨询"
+msgstr "お気に入りに登録したニケのみ面談します。"
+
+msgid "角色好感度满时，仍对咨询日志图鉴未满的角色进行咨询"
+msgstr "好感度が最大でも、面談記録が揃っていないニケとは面談します。"
+
+msgid "使用快速咨询代替谈话咨询"
+msgstr "会話の代わりにクイック面談を使います。"
+
+# GUI · RaidTask
+msgid "执行限时挑战（协同作战/个人突袭）任务"
+msgstr "期間限定の協同作戦とソロレイドを実行します。"
+
+msgid "自动匹配协同作战-普通难度"
+msgstr "ノーマル難易度で自動マッチングします。"
+
+msgid "自动执行个人突袭任务"
+msgstr "ソロレイドを自動実行します。"
+
+# GUI · RecruitTask
+msgid "活动免费招募/友情点招募/普通招募"
+msgstr "イベント無料募集、ソーシャルポイント募集、一般募集を行います。"
+
+msgid "使用每日1次的活动免费招募"
+msgstr "1 日 1 回のイベント無料募集を利用します。"
+
+msgid "使用10友情点进行招募"
+msgstr "ソーシャルポイントを 10 消費して募集します。"
+
+msgid "使用150钻进行每日折扣招募"
+msgstr "毎日ジュエルを 150 消費して割引募集を行います。"
+
+# GUI · ShopTask
+msgid "燃烧代码"
+msgstr "H.S.T.A.コードマニュアル（灼熱）"
+
+msgid "风压代码"
+msgstr "A.N.M.I.コードマニュアル（風圧）"
+
+msgid "铁甲代码"
+msgstr "D.M.T.R.コードマニュアル（鉄甲）"
+
+msgid "电击代码"
+msgstr "Z.E.U.S.コードマニュアル（電撃）"
+
+msgid "水冷代码"
+msgstr "P.S.I.D.コードマニュアル（水冷）"
+
+msgid "代码手册选择宝箱"
+msgstr "コードマニュアル選択ボックス"
+
+msgid "简介个性化礼包"
+msgstr "プロフィールカスタムパック"
+
+msgid "公司武器熔炉"
+msgstr "カンパニーアームズファーネス"
+
+msgid "优秀团队合作宝箱"
+msgstr "グッドチームワークボックス"
+
+msgid "保养工具箱II"
+msgstr "お手入れキットⅡ"
+
+msgid "企业精选武装"
+msgstr "カンパニーセレクトアームズ"
+
+msgid "珠宝"
+msgstr "ジュエル"
+
+msgid "指挥官自由使用卷"
+msgstr "指揮官利用し放題券"
+
+msgid "极乐净土VIP餐券"
+msgstr "エリシオンVIP食事券"
+
+msgid "米西利斯VIP卡"
+msgstr "ミシリスVIPカード"
+
+msgid "泰特拉VIP护理券"
+msgstr "テトラVIPケアチケット"
+
+msgid "朝圣者补给套组交换券"
+msgstr "ピルグリム補給品セット交換券"
+
+msgid "反常年券"
+msgstr "アブノーマルイヤーチケット"
+
+msgid "信用点盒"
+msgstr "クレジットケース"
+
+msgid "战斗数据辑盒"
+msgstr "バトルデータセットケース"
+
+msgid "芯尘盒"
+msgstr "コアダストケース"
+
+msgid "信用点"
+msgstr "クレジット"
+
+msgid "成长套组：1H（活动限定）"
+msgstr "成長セット 1H（イベント限定）"
+
+msgid "简介个性化礼包（活动限定）"
+msgstr "プロフィールカスタムパック（イベント限定）"
+
+msgid "自动购买普通/竞技场/废铁商店商品。"
+msgstr "一般、アリーナ、鉄くずの各ショップで自動購入します。"
+
+msgid "是否购买普通商店（每日免费刷新）。"
+msgstr "一般ショップで購入します（毎日無料更新）。"
+
+msgid "是否购买竞技场商店。"
+msgstr "アリーナショップで購入します。"
+
+msgid "竞技场商店要购买的商品，按配置顺序购买。"
+msgstr "リスト順にアリーナショップで購入します。"
+
+msgid "是否购买废铁商店。"
+msgstr "鉄くずショップで購入します。"
+
+msgid "废铁商店要用骨头购买的商品，按配置顺序购买。"
+msgstr "スクラップボーンでリスト順に購入します。"
+
+msgid "废铁商店要用核心购买的商品，按配置顺序购买。"
+msgstr "壊れたコアでリスト順に購入します。"
+
+# GUI · Status
+msgid "咨询（星标）"
+msgstr "面談（お気に入り）"
+
+msgid "快速咨询（星标）"
+msgstr "クイック面談（お気に入り）"
+
+msgid "已跳过"
+msgstr "スキップ"
+
+msgid "无需执行"
+msgstr "実行不要"
+
+msgid "暂未支持"
+msgstr "未対応"
+
+msgid "领取任务奖励"
+msgstr "ミッション報酬受取"
+
+msgid "日常收尾"
+msgstr "日課の仕上げ"
+
+msgid "进入方舟"
+msgstr "アークに移動"
+
+msgid "冠军竞技场应援"
+msgstr "チャンピオンアリーナ応援"
+
+msgid "PASS 已遍历一圈"
+msgstr "全 PASS 確認済み"
+
+msgid "PASS 无可领取奖励"
+msgstr "受取可能な PASS 報酬なし"
+
+msgid "珠宝歼灭"
+msgstr "ジュエルで一括殲滅"
+
+msgid "进入前哨基地"
+msgstr "前哨基地に移動"
+
+msgid "活动接管"
+msgstr "現在のイベントを引き継ぐ"
+
+msgid "活动列表处理"
+msgstr "イベント一覧の処理"
+
+msgid "活动商店"
+msgstr "イベントショップ"
+
+msgid "活动成就奖励"
+msgstr "イベント実績報酬"
+
+msgid "活动每日任务奖励"
+msgstr "イベントデイリーミッション報酬"
+
+msgid "活动任务奖励"
+msgstr "イベントミッション報酬"
+
+msgid "每日免费礼包"
+msgstr "デイリー無料パック"
+
+msgid "每周免费礼包"
+msgstr "ウィークリー無料パック"
+
+msgid "每月免费礼包"
+msgstr "マンスリー無料パック"
+
+msgid "活动 {event}"
+msgstr "イベント「{event}」"
+
+msgid "活动 {event} 小游戏"
+msgstr "イベント「{event}」のミニゲーム"
+
+msgid "版本列表格式无效"
+msgstr "バージョン一覧の形式が無効です"
+
+msgid "未找到 {file}"
+msgstr "{file} が見つかりません"
+
+msgid "检查更新超时"
+msgstr "更新の確認がタイムアウトしました"
+
+msgid "退出码 {code}"
+msgstr "終了コード {code}"
+
+msgid "缺少目标版本"
+msgstr "変更先のバージョンが指定されていません"
+
+msgid "无法确认更新目录，请手动下载完整便携包"
+msgstr "更新先を確認できません。ポータブル版一式を手動でダウンロードしてください。"
+
+# GUI · Messages
+msgid "点击前往日常任务设置"
+msgstr "日課設定を開く"
+
+msgid "活动任务"
+msgstr "イベントミッション"
+
+msgid "每周任务奖励"
+msgstr "ウィークリーミッション報酬"
+
+msgid "主线任务奖励"
+msgstr "メインミッション報酬"
+
+msgid "成就奖励"
+msgstr "実績報酬"
+
+msgid "每日任务奖励"
+msgstr "デイリーミッション報酬"
+
+msgid "进入大厅"
+msgstr "ロビーに移動"
+
+msgid "未能进入游戏大厅，中止日常任务。"
+msgstr "ロビーに入れないため日課を中止しました。"
+
+msgid "日常开始。"
+msgstr "日課を開始しました。"
+
+msgid "日常完成。"
+msgstr "日課が完了しました。"
+
+msgid "日常已结束，{detail}。"
+msgstr "日課が終了しました。{detail}。"
+
+msgid "{label}（{status}）"
+msgstr "{label}（{status}）"
+
+msgid "极乐净土"
+msgstr "エリシオン"
+
+msgid "米西利斯"
+msgstr "ミシリス"
+
+msgid "泰特拉"
+msgstr "テトラ"
+
+msgid "朝圣者/超标准"
+msgstr "ピルグリム／オーバースペック"
+
+msgid "{number}号塔"
+msgstr "タワー {number}"
+
+msgid "今日企业塔战斗失败：{names}，请手动处理"
+msgstr "本日の企業タワー（{names}）で敗北しました。手動で対応してください。"
+
+msgid "以下活动即将结束（24小时内）：{names}"
+msgstr "24 時間以内に終了するイベント：{names}"
+
+msgid "活动「{names}」即将结束（24小时内）"
+msgstr "イベント「{names}」は 24 時間以内に終了します。"
+
+msgid "Git 环境变量指定了其他仓库路径，请从便携包直接启动"
+msgstr "Git の環境変数が別のリポジトリを指しています。ポータブル版から直接起動してください。"
+
+msgid "检测到开发环境，请在独立便携包中更新"
+msgstr "開発環境を検出しました。独立したポータブル版で更新してください。"
+
+msgid "无法确认便携包版本，源码目录仅支持检查版本和手动下载"
+msgstr "ポータブル版のバージョンが不明です。ソースフォルダーでは更新確認と手動ダウンロードのみ可能です。"
+
+msgid "便携包缺少 {name}，请手动下载完整包"
+msgstr "ポータブル版に {name} がありません。完全版を手動でダウンロードしてください。"
+
+msgid "便携包位于其他 Git 工作区内，请移至独立目录再更新"
+msgstr "別の Git 作業ツリーの外に移動してから更新してください。"
+
+msgid "检测到 Git 工作树或外部仓库，无法在此目录更新"
+msgstr "Git ワークツリーまたは外部リポジトリ内では更新できません。"
+
+msgid "无法确认 Git 工作区属于当前便携包"
+msgstr "現在のポータブル版の Git 作業ツリーであることを確認できません。"
+
+msgid "当前 Git 仓库并非由便携包更新器创建，请使用独立便携包"
+msgstr "更新ツールが作成したリポジトリではありません。独立したポータブル版を使用してください。"
+
+msgid "无法确认便携包目录的修改状态，已取消更新"
+msgstr "変更の有無を確認できないため更新を中止しました。"
+
+msgid "便携包目录内有本地修改或未跟踪的文件，已取消更新"
+msgstr "ローカルの変更または未追跡のファイルがあるため更新を中止しました。"
+
+msgid "未找到 Git，请检查便携包内的 git 目录"
+msgstr "Git が見つかりません。ポータブル版の git フォルダーを確認してください。"
+
+msgid "Git 返回的版本列表格式无效"
+msgstr "Git のバージョン一覧が無効です。"
+
+msgid "安装依赖失败（详见本窗口上方 pip 输出）"
+msgstr "依存パッケージのインストールに失敗しました。pip の出力を確認してください。"
+
+msgid "Log"
+msgstr "ログ"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Error"
+msgstr "エラー"
+
+msgid "PASS"
+msgstr "PASS"
+
+msgid "STEP UP"
+msgstr "STEP UP"
+
+msgid "旧进程 {pid} 在 {seconds} 秒内没有退出"
+msgstr "旧プロセス {pid} が {seconds} 秒以内に終了しませんでした"
+
+msgid "下载 {version} 失败：{reason}"
+msgstr "{version} をダウンロードできませんでした（{reason}）"
+
+msgid "Git 获取版本列表失败 ({code}): {reason}"
+msgstr "Git でバージョン一覧を取得できませんでした（{code}）· {reason}"
+
+msgid "切换代码失败：{reason}"
+msgstr "バージョンの切り替えに失敗しました（{reason}）"
+
+msgid "网络不可达"
+msgstr "ネットワークに接続できません"
+
+msgid "未返回错误详情"
+msgstr "エラーの詳細がありません"
+
+# GUI · Synthetic touch
+msgid "合成触控需要 Windows 10 1809 或更高版本"
+msgstr "合成タッチ入力には Windows 10 バージョン 1809 以降が必要です。"
+
+msgid "游戏窗口不可用或不在前台，已停止触控"
+msgstr "ゲーム画面が見つからないか、最前面にないため、タッチ入力を停止しました。"
+
+msgid "触控设备已关闭"
+msgstr "タッチデバイスはすでに終了しています。"
+
+msgid "触控线程不可用"
+msgstr "タッチ入力スレッドを利用できません。"
+
+msgid "触控 {action} 超时，已取消后续输入"
+msgstr "タッチ操作 {action} がタイムアウトしたため、以降の入力を取り消しました。"
+
+msgid "触控请求被中断"
+msgstr "タッチ入力の要求が中断されました。"
+
+msgid "无法启动触控线程: {error}"
+msgstr "タッチ入力スレッドを開始できませんでした。{error}"
+
+msgid "触控设备初始化超时"
+msgstr "タッチデバイスの初期化がタイムアウトしました。"
+
+msgid "触控线程已更换"
+msgstr "タッチ入力スレッドが切り替わりました。"
+
+msgid "触控线程已停止"
+msgstr "タッチ入力スレッドが停止しました。"
+
+msgid "合成触控失败: {error}"
+msgstr "合成タッチ入力に失敗しました。{error}"
+
+msgid "触控 {action} 已过期"
+msgstr "タッチ操作 {action} の有効期限が切れました。"
+
+msgid "无法确认触控线程的 DPI 坐标系"
+msgstr "タッチ入力の DPI 座標系を確認できませんでした。"
+
+msgid "游戏窗口已切换或不在前台"
+msgstr "ゲームのウィンドウが切り替わったか、最前面にありません。"
+
+msgid "触控位置被其他窗口遮挡"
+msgstr "タッチ位置が別のウィンドウに隠れています。"
+
+msgid "触控位置超出游戏客户区"
+msgstr "タッチ位置がゲームの表示領域外です。"
+
+msgid "触控锚点窗口不可用或被遮挡"
+msgstr "タッチ入力のアンカーウィンドウが利用できないか、隠れています。"
+
+msgid "触控手势已结束"
+msgstr "タッチ操作はすでに終了しています。"
