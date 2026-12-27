@@ -48,7 +48,14 @@
 ],
 ```
 
-后台周期任务登记到 `trigger_tasks`（当前为空）。顺序即 GUI 中的展示顺序。
+后台周期任务登记到 `trigger_tasks`（当前为空）。独立任务沿用框架任务卡。注册顺序还决定命令行任务编号，调整前注意兼容已有快捷方式。
+
+### 加入日常
+
+1. 在 `DailyTask.SUB_TASKS` 登记任务类和稳定的配置键，补齐 `default_config` 和 `config_description`。任务页和日常设置按这个列表排序。首项「收获」分两次执行，PASS 留到领取任务奖励后。
+2. 在 `src/ui/common.py` 的 `TASK_ICONS` 和 `src/ui/task_state.py` 的 `task_summary()` 中补齐图标和摘要。检查 `is_completed()` 与开关是否一致，在 `src/ui/records.py` 的 `_LABELS` 中登记完成键的显示名。
+3. 复用任务属性生成控件，用 `tr()` 翻译显示文本，保留原始配置值。翻译时先查[四语术语表](../i18n/glossary.md)。缺少的专有名词按[翻译技能](../.agents/skills/ok-script-i18n/SKILL.md)查对应语言 Wiki 并补表。
+4. 分进程运行 `tests.TestGuiWorkbench`、`tests.TestGuiI18n` 和任务测试，检查单独运行、日常编排及旧配置读写。
 
 ## 调试
 

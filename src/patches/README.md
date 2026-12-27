@@ -4,7 +4,7 @@
 
 约定：
 
-- 每个模块只负责一个主题，暴露一个 `apply()`；
+- 每个补丁模块只负责一个主题，暴露一个 `apply()`。仅供界面调用的控件适配模块不修改框架类。
 - `apply_all()` 是唯一入口，在 `src/config.py` 顶部调用（早于 `ok.OK(config)` 构造），因此补丁在 GUI 初始化前生效。
 
 ## 各补丁说明
@@ -19,19 +19,31 @@
 
 ### basic_options.py
 
-包装 `ok.util.GlobalConfig.create_basic_options`：把与本项目无关的选项（`Mute Game while in Background`/`Auto Resize Game Window`/`Kill Launcher After Start`/`Launch with DX11`）在 `config_type` 上标记 `hidden` 隐藏（保留配置键与默认值，框架 `ConfigContentMixin` 跳过渲染）；调高 `Trigger Interval` 默认值，并把启动器路径配置行（「启动器路径」）注入「基础设置」顶部；文件选择框默认打开桌面目录由 `_patch_file_selector_initial_directory` 支持（`initial_directory: 'desktop'`）。正式版（`config['debug']` 为 `False`）额外隐藏 `Enable MCP Server`，MCP 开发入口仍可用 `.\.venv\Scripts\python.exe -m ok mcp` 或 `--mcp`。不要直接改 `ok.util.GlobalConfig`。
+包装 `ok.util.GlobalConfig.create_basic_options`，为「设置 → 启动与连接」提供启动器路径和两个独立的启动开关。开关默认关闭，文件选择器默认打开桌面。
+
+调高 `Trigger Interval` 默认值，隐藏 `Mute Game while in Background`、`Auto Resize Game Window`、`Kill Launcher After Start` 和 `Launch with DX11`，保留配置键与默认值。正式版额外隐藏 `Enable MCP Server`、`Use DirectML` 和 `Trigger Interval`。恢复软件默认设置会保留隐藏项。MCP 开发入口仍可用 `.\.venv\Scripts\python.exe -m ok mcp` 或 `--mcp`。
 
 ### notification_tab.py
 
-包装 `ok.util.GlobalConfig.create_notification_options`，把通知全局配置的 `show_at_tab` 改为 `False`：MainWindow 不再为通知创建底部独立 tab，`SettingTab` 会把它作为可展开卡片收进「软件设置」页；同时把系统通知以外的全部渠道配置项（Discord/Telegram/企业微信/QQ 等）在 `config_type` 上标记 `hidden` 隐藏（保留配置键与默认值，`NotificationManager` 各渠道默认 `False` 即禁用，与缺键等价）并改写卡片描述。
+将通知选项放入「软件设置」页。系统通知与活动结束提醒分别开关。其他通知渠道的配置保留在原文件中，界面继续隐藏。
+
+### settings_tab.py 与 config_controls.py
+
+`settings_tab.py` 将 `SettingTab` 的基础设置和通知交给 `src/ui/Preferences.py` 分组。「外观与语言」复用框架主题卡的单选按钮和语言卡的下拉框，沿用原配置和信号。高级区没有可见选项时自动隐藏。跳转到配置时会自动展开对应分组并滚动定位。
+
+`config_controls.py` 是控件适配模块，由设置页和日常编辑器直接调用。复用框架的 `config_widget`。启动器选择与粘贴共用校验。购买清单沿用 `ModifyListDialog` 做增删和排序，仅在确认后保存，避免构造控件时过滤并回写旧值。
 
 ### start_controller.py
 
-把 `ok.ui.qt.StartController.StartController` 替换为 `NikkeStartController`，其 `start_device` 流程：管理员检查 → 判断 `nikke.exe` 游戏主进程是否已在运行（若在运行则跳过启动器）→ 否则启动配置的启动器（`nikke_launcher.exe` 或 `.lnk`，自动解析）→ 在可配置区域内 OCR 找到并点击启动按钮（点完先观察 `LAUNCHER_CLICK_VERIFY_TIMEOUT` 秒：游戏窗口/进程出现、启动器退出或按钮不再被识别才算生效；按钮仍在说明首次识别的坐标已被界面移位作废，重新 OCR 定位后再点，最多 `LAUNCHER_CLICK_MAX_ATTEMPTS` 次）→ 等待游戏窗口出现 → 调整到最小窗口尺寸 → 按交互方式把游戏窗口置前。没有直接启动回退：若未配置启动器且游戏未在运行，提示用户配置启动器或手动启动游戏。
+把 `ok.ui.qt.StartController.StartController` 替换为 `NikkeStartController`，其 `start_device` 流程：管理员检查 → 判断 `nikke.exe` 游戏主进程是否已在运行（若在运行则跳过启动器）→ 否则启动配置的启动器（`nikke_launcher.exe` 或 `.lnk`，自动解析）→ 在可配置区域内 OCR 找到并点击启动按钮（点完先观察 `LAUNCHER_CLICK_VERIFY_TIMEOUT` 秒：游戏窗口/进程出现、启动器退出或按钮不再被识别才算生效；按钮仍在说明首次识别的坐标已被界面移位作废，重新 OCR 定位后再点，最多 `LAUNCHER_CLICK_MAX_ATTEMPTS` 次）→ 等待游戏窗口和截图就绪。若未配置启动器且游戏未在运行，提示用户配置启动器或手动启动游戏。
 
-包装 `check_device_error`（框架 `_wait_until_device_ready` 每轮唯一的闸门）：等待期间先还原被最小化的游戏窗口。最小化窗口的客户区是 0x0，会被框架 `find_hwnd` 的尺寸过滤掉（设备因此判定为未连接，`start_device` 于是走「游戏主进程已在运行」分支跳过启动器），`pos_valid` 也恒为 False，框架兜底用的 `resize_window` 走 `SetWindowPos`、实测同样还原不了最小化窗口（窗口仍停在 -32000,-32000）；而唯一会 `SW_RESTORE` 的 `_bring_game_window_to_front` 排在等待之后，永远走不到，启动流程只会在遮罩对话框后面空转到 `start_timeout`（表现为「点开始后应用卡住、倒计时在跑、迟迟连不上游戏」）。窗口句柄取 `HwndWindow` 跟踪到的那个，取不到（应用启动时游戏就已经最小化，`HwndWindow.hwnd` 一直是 0）时按进程名在 `find_all_visible_windows` 里兜底找最大的候选；还原按交互方式选命令（依赖前台用 `SW_RESTORE`，可后台点击用 `SW_SHOWNOACTIVATE` 不抢焦点），还原后立刻刷新窗口尺寸并重跑一次 `do_refresh`：最小化期间 WGC 取不到帧会降级成 BitBlt（拿不到 D3D 画面），必须按已还原的窗口重选一次截图方式。
+工作台的「连接游戏」「启动并连接」和自动连接都调用无任务参数的 `start()`。仅连接时不调整窗口尺寸或主动置前游戏。连接成功后由主线程展示结果并跳到任务页。仅当游戏或启动器处于前台时才尝试收回焦点。等待对话框显示当前阶段和剩余时间，取消只终止本次连接，不关闭应用或已打开的游戏。
 
-启动前的置前（`_bring_game_window_to_front`）复用 `interaction_requires_foreground()`：`SyntheticTouch`/`Pynput`/`PyDirect`/`ForegroundPostMessage` 依赖窗口前台，先调 `HwndWindow.bring_to_front()`；`Genshin`/`PostMessage` 后台可点击，跳过以保留后台运行能力。只用 `bring_to_front`，不用 `AttachThreadInput`（会把本线程与游戏线程的输入队列绑定，与 GUI 焦点争夺叠加会死锁）。
+开启「启动游戏后自动启动日常」时，控制器把已注册的 `DailyTask` 交给框架原有的启动流程，设备检查成功后再入队。通过 `runtime.py` 跟踪的游戏进程识别同一进程内的暂停和恢复，避免重复执行。指定任务以及已在运行或排队的任务优先。断线后仍有排队任务时，追加任务不触发重连，由「继续队列」恢复执行。
+
+包装 `check_device_error`（框架 `_wait_until_device_ready` 每轮唯一的闸门）：等待期间先还原被最小化的游戏窗口。最小化窗口的客户区是 0x0，会被框架 `find_hwnd` 的尺寸过滤掉（设备因此判定为未连接，`start_device` 于是走「游戏主进程已在运行」分支跳过启动器），`pos_valid` 也恒为 False，框架兜底用的 `resize_window` 走 `SetWindowPos`、实测同样还原不了最小化窗口（窗口仍停在 -32000,-32000）；而唯一会 `SW_RESTORE` 的 `_bring_game_window_to_front` 排在等待之后，永远走不到，启动流程只会在遮罩对话框后面空转到 `start_timeout`（表现为「点开始后应用卡住、倒计时在跑、迟迟连不上游戏」）。窗口句柄取 `HwndWindow` 跟踪到的那个，取不到（应用启动时游戏就已经最小化，`HwndWindow.hwnd` 一直是 0）时按进程名在 `find_all_visible_windows` 里兜底找最大的候选；仅在执行依赖前台的任务时用 `SW_RESTORE`，其余情况用 `SW_SHOWNOACTIVATE`。仅连接时，越界窗口居中也使用 `SWP_NOACTIVATE`。还原后立刻刷新窗口尺寸并重跑一次 `do_refresh`，最小化期间 WGC 取不到帧会降级成 BitBlt（拿不到 D3D 画面），必须按已还原的窗口重选一次截图方式。
+
+任务启动前调整最小窗口尺寸，`_bring_game_window_to_front` 复用 `interaction_requires_foreground()` 判断是否需要置前。`SyntheticTouch`/`Pynput`/`PyDirect`/`ForegroundPostMessage` 依赖窗口前台，先调 `HwndWindow.bring_to_front()`；`Genshin`/`PostMessage` 后台可点击，跳过以保留后台运行能力。只用 `bring_to_front`，不用 `AttachThreadInput`（会把本线程与游戏线程的输入队列绑定，与 GUI 焦点争夺叠加会死锁）。
 
 ### ocr_threads.py
 
@@ -49,11 +61,17 @@
 
 ### runtime.py
 
+复用 `HwndWindow.do_update_window_size` 的轮询，按游戏窗口所属进程判断退出。主进程退出时暂停执行器、停止当前一次性任务、清除失焦恢复状态并释放旧窗口的截图资源，保留排队任务和启动路径。窗口先消失时继续跟踪原进程，允许同一进程重建窗口。无法读取进程信息时按窗口是否存在判断。框架原有的「游戏退出时关闭应用」选项仍由框架处理。
+
 OpenVINO 遥测兜底（未装时跳过）；在 `HwndWindow.visible_monitors` 上注册焦点守卫：一次性任务运行期间游戏窗口失焦即暂停执行器（弹托盘通知），切回前台自动恢复（先经 `reset_scene` 丢弃暂停前的旧帧）。仅当交互方式依赖窗口前台（`SyntheticTouch`/`Pynput`/`PyDirect`/`ForegroundPostMessage`）时暂停，`PostMessage`/`Genshin` 可后台点击、不暂停，否则会抵消其后台运行能力。包装 `DeviceManager.set_interaction`：运行中切换交互方式后按新方式重判，若正被失焦暂停则解除（暂停态下不再取帧，没有回调能唤醒）。`interaction_requires_foreground()` 还被任务基类 `bring_game_to_front` 与启动控制器（`NikkeStartController._bring_game_window_to_front`）复用：可后台点击的交互方式下不抢占游戏窗口前台。后台 `TriggerTask` 不受影响；运行期间不会主动抢占前台。包装 `TaskExecutor.destroy` 并把 join 挂进 `atexit`/`threading._register_atexit`：等后台 `DefaultOCRInit` 线程（懒初始化 OCR、导入推理后端）收尾，否则进程退出得比它快时（跑得快的测试文件、启动后立刻退出的 GUI）主线程会卡在解释器终结阶段的全局 import 锁上，进程永不退出。只挂 `destroy` 不够——它跑在 TaskExecutor 线程上，主线程不等它，必须在主线程的退出阶段等。
 
 ### start_tab.py
 
-包装 `ok.ui.qt.start.StartTab.StartTab.__init__`：正式版（非 `config['debug']` 启动）在构建完成后把底部「Debug」卡片里的调试悬浮窗开关（`overlay_switch`，Enable/Disable Boxes）隐藏，并显式关掉持久化的 `_ok` 配置 `use_overlay`（框架 `initialize_overlay` 在 UI 构建之后才执行，只看配置，不清就会在正式版里冒出标记框悬浮窗且无入口关闭）；卡片本身保留，导出日志、打开安装目录/截图目录/日志目录、查看日志、OCR 这些排障入口正式版照常可用。开关只隐藏不销毁（框架后续仍会读写它的状态），debug 模式（`main_debug.py`）完全不动。ok-script 2.0.6 起原「调试悬浮窗」卡片已并入 Debug 卡片，锚点为 `overlay_switch`。
+工作台复用 `StartTab` 的连接卡、设备和截图列表、交互方式及排障按钮。启动按钮根据连接和任务状态切换动作，全局快捷键保留框架行为。进度按各组完成判定汇总，活动与 Raid 读取本地日历。正式版继续隐藏并关闭调试悬浮窗，调试版保留原开关。导出默认只包含日志，截图由用户主动选择。
+
+### main_window.py
+
+将启动页的导航名称改为「工作台」，托盘菜单提供显示主窗口、运行控制和日志入口。恢复窗口位置时按与保存位置重叠面积最大的可用屏幕调整，支持负坐标。原屏幕断开时回到主屏幕可见区域。窗口最小尺寸受该屏幕的可用工作区限制，启动时若宽度不足则收起导航栏。
 
 ### startup_splash.py
 
@@ -61,11 +79,13 @@ OpenVINO 遥测兜底（未装时跳过）；在 `HwndWindow.visible_monitors` �
 
 ### tasks_tab.py
 
-把日常任务卡片置顶到任务 tab 顶部，其下插入 `HorizontalSeparator` 分割线（`ExpandCardLayout` 增加了 `insertWidget(index, widget)` 辅助方法用于放置分割线）；`TaskCard` 把日常卡片展开区过滤到只剩一行标准 `button` 配置行（`DailyTask.DAILY_SETTINGS_BUTTON_KEY`，回调 `DailyTask.open_daily_settings` 切换到日常设置 tab），并给 `done_keys` 非空的任务卡片注入「重置完成状态」按钮。
+在独立的 `OneTimeTaskTab` 中复用执行信息表，日常操作和单项任务行由 `src/ui/TaskBoard.py` 提供。其他脚本保留框架任务卡片。工作台和任务页将编辑操作定位到 `DailyTab` 的同一个编辑器，切换组时按需创建控件。
+
+`src/ui/task_state.py` 按执行器共享状态，监听任务、连接、暂停和结束信号。结束结果自动被下一次运行替换。完成记录按各任务的日、周、月和活动标识处理，与恢复设置分开。
 
 ### language.py
 
-处理设置页「语言」下拉与语言解析，两处配合：
+处理设置页「语言」下拉、语言解析和词典生成，三处配合：
 
 1. 包装 `SettingTab.__init__`，构造完成后从下拉里删除西语（`Español`）/韩语（`한국인`）两项。框架的 `texts` 与 `Language` 枚举按位置 zip，不能直接改 `texts`（会串位），只能构造后按 `itemData` 删除并同步 `optionToText`。
 2. 包装 `ok.ui.qt.util.app.init_app_config`，在加载 Qt/Fluent 翻译前把 `cfg.language` **临时**替换为「实际生效语言」并在 `finally` 还原：显式选中被隐藏语言、或 `AUTO` 匹配不到保留语言时统一兜底英语（框架层无对应 `.qm` 与项目层无 gettext 词条都会退化为半翻译）。直接给 `ConfigItem.value` 赋值不落盘、不触发「重启生效」提示。
@@ -75,4 +95,6 @@ OpenVINO 遥测兜底（未装时跳过）；在 `HwndWindow.visible_monitors` �
 
 ### about_update.py
 
-替换框架基于 pyappify 启动器的更新 UI 为本项目实现：`AboutTab.UpdateCard` 换成 `src.ui.UpdateCard.NikkeUpdateCard`；`get_startup_version_change` 换成基于 `version.txt`/`version.txt.prev` 的实现（首次调用即消费 `.prev` 文件），卡片正文是本次更新的**更新说明**——读包内 `changelog/<tag>.md`（随 tag 提交，CNB 镜像由 CI 补写，纯本地读取、不联网）；该文件不存在时正文留空，由替换后的 `ChangeLogView` 与包装的 `AboutTab.add_card` 把整张卡片收起；启动自检延迟由框架默认 30 秒改为 3 秒（`update_check_delay_ms`）；包装 `AboutTab.__init__`，构建完成后把「其他项目」卡片裁剪到只剩 `KEEP_PROJECT_URLS` 里的两项（ok-script 与 ok-script 模板项目，按 URL 匹配、忽略大小写与结尾斜杠），其余卡片从网格布局摘掉并销毁后按两列重排（只 `setVisible(False)` 会留下空位）。依赖 `src/update_config.py`。
+把框架更新卡替换为 `src.ui.UpdateCard.NikkeUpdateCard`，配置由 `src/update_config.py` 提供。启动后延迟 3 秒检查更新。更新和降级前检查连接、执行与排队状态。关于页根据宽度排列链接和项目卡，保留 ok-script 与模板项目，手动下载直达 Releases。常见问题链接按当前生效语言打开中文或英文快速开始指南。
+
+版本变动由 `version.txt` 和 `version.txt.prev` 判断，首次读取后消费 `.prev`。主窗口保留更新或降级后跳转「关于」的行为。常驻的「更新日志」卡片复用框架 `ChangeLogView`，同时承担首次启动后的版本变动说明。当前版本读取包内 `changelog/<tag>.md`，源码模式显示最近的本地发布。目标版本缺少本地日志时，仅在页面可见时向已选更新源异步读取，按来源和版本在内存中缓存。双语格式和回退规则见[发布文档](../../docs/release.md)。

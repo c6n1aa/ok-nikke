@@ -8,15 +8,16 @@ For developers. App configuration lives in `src/config.py` and takes effect befo
 | --- | --- |
 | `gui_title` | Window title, currently `ok-nikke` |
 | `gui_icon` | Window icon path; replacing `icons/icon.png` (and `icons/icon.ico`) while keeping the filename avoids config changes |
-| `gui` | `type` fixed to `'qt'` (this project does not use the Web UI) + `window_size` window/minimum size |
+| `gui` | Qt window in logical pixels. Defaults to 1200 × 800 with a 900 × 600 minimum. Startup reduces the minimum to fit smaller available screen areas |
+| `about` | Short disclaimer displayed on About |
 | `supported_resolution` | Supported ratio (16:9), minimum resolution (1600×900), and `resize_to` targets for non-16:9 |
-| `links` | Project home, share text, and feedback links shown on the "About" page |
+| `links` | Project, share, download and Quick Start links on About. English and Japanese use the English guide. Both Chinese locales use the Chinese guide |
 | `version` | Taken from `version.txt` in the package root (written by the build, maintained by update.py); falls back to `"dev"` when absent |
 | `screenshots_folder` | Screenshot output folder, cleared on every start |
 
 ## Runtime Target
 
-This project **only enables the native Windows target** (the Windows client of Goddess of Victory: NIKKE). The `adb` (emulator/Android) and `browser` targets are kept as comments in `src/config.py` and not enabled: enabling the browser target requires installing `playwright` extra and re-locking dependencies from `pyproject.toml`.
+This project **only enables the native Windows target** (the Windows client of Goddess of Victory: NIKKE). The package omits ADB dependencies. To enable another target, add the `adb` extra for `ok-script` or add `playwright` for the browser in `pyproject.toml`, then lock and export the dependencies again.
 
 The `windows` section:
 
@@ -27,13 +28,14 @@ The `windows` section:
 | `capture_method` | `['WGC', 'BitBlt_RenderFull', 'BitBlt']` | Capture methods and priority; WGC first to support background capture |
 | `require_bg` | `True` | Require background capture capability |
 | `check_hdr` / `force_no_hdr` | `False` | Prompt for / forbid running with AutoHDR |
-| `start_timeout` | `120` | Launcher timeout waiting for the game to be ready |
+| `start_timeout` | `120` | Time in seconds to wait for the game to become ready |
 
 `SyntheticTouch` (synthetic touch pointer) limitations and system requirements:
 
 - **System requirement**: Windows 10 1809 or later — the synthetic pointer APIs (`CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput`) were introduced in this version.
 - **Mouse/touch only**: keyboard (`send_key`, etc.) and the scroll wheel are not implemented; `scroll` is approximated by a touch drag.
-- **Hit-testing follows desktop Z-order**: a click is lost when the target point is covered by another window, so the game window is brought to the foreground before each click — it must be in the foreground and not minimized.
+- The app tries to bring the game to the foreground when starting a task. Losing focus pauses the task. Individual clicks never reclaim focus. Keep both the target and the touch anchor unobstructed.
+- If the window changes, the target is covered, the system rejects input or a command times out, the backend stops the gesture, attempts to release active contacts and reports an error. **Expired commands are never replayed.** Check the game state before rerunning an action that may already have taken effect.
 - **Uses the `WM_POINTER` message path**: only works for games that accept pointer/touch input; games that only read traditional mouse messages are not supported.
 
 ## Recognition
@@ -48,7 +50,7 @@ The `windows` section:
 - `custom_tabs`: custom tabs; currently `DailyTab` from `src/ui/DailyTab.py` is registered.
 - `custom_tasks`: disabled; release builds do not show the "Scripts"/"Templates" tabs.
 
-Register new or modified tasks here; see [Task development](tasks.md).
+Home, Tasks and Daily setup share task instances and execution state through `src/ui/task_state.py`. Task settings and completion records stay in the existing task configuration files. The app settings page uses the framework’s global options, theme and language settings. See [Task development](tasks.md) for daily group registration and display order.
 
 ## Framework Patches
 

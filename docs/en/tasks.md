@@ -48,7 +48,14 @@ Register the module path and class name in `src/config.py`:
 ],
 ```
 
-Background periodic tasks go into `trigger_tasks` (currently empty). Order equals GUI display order.
+Register background tasks in `trigger_tasks` (currently empty). Standalone tasks keep framework cards. Registration order also determines command-line task numbers, so reordering can affect existing shortcuts.
+
+### Add a daily group
+
+1. Add the class and stable config key to `DailyTask.SUB_TASKS`, then update `default_config` and `config_description`. Tasks and Daily setup display groups in this order. The first group, Collect, runs in two phases so PASS follows mission rewards.
+2. Add an icon to `TASK_ICONS` in `src/ui/common.py` and a summary to `task_summary()` in `src/ui/task_state.py`. Check that `is_completed()` respects enabled options. Map completion keys to labels in `src/ui/records.py` under `_LABELS`.
+3. Generate controls from task metadata and translate display text with `tr()`. Keep stored values unchanged. Consult the [four-language glossary](../../i18n/glossary.md) first. Verify missing game terms on the relevant language Wikis and add them with sources as described in the [translation skill](../../.agents/skills/ok-script-i18n/SKILL.md).
+4. Run `tests.TestGuiWorkbench`, `tests.TestGuiI18n` and the task tests in separate processes. Check individual runs, daily runs and existing settings.
 
 ## Debugging
 
