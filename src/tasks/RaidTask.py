@@ -66,7 +66,7 @@ class RaidTask(NikkeBaseTask):
 
             success = self.try_step(attempt, name=label, raise_on_fail=False)
             if self._raid_pending:
-                self._report_result(label, "待核实")
+                self._report_result(label, "未完成")
                 return
             if not success:
                 return

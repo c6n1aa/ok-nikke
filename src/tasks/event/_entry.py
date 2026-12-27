@@ -259,7 +259,7 @@ class EventEntryMixin:
             self._mark_subflow_done("签到")
         else:
             self._event_pending = True
-            self.log_warning("签到结果待核实")
+            self.log_warning("未检测到签到结果")
 
     def _do_story(self):
         if not self.config.get("剧情") and not self.config.get("扫荡"):

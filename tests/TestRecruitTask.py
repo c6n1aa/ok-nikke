@@ -112,7 +112,7 @@ class TestRecruitTask(_DebugOffTestCase):
             self.task.run()
         self.click.assert_called_once_with("入口", after_sleep=3)
         self.confirm.assert_not_called()
-        self.assertEqual({"招募": "待核实"}, issues)
+        self.assertEqual({"招募": "未完成"}, issues)
         self.assertFalse(self.task.is_done("recruit"))
         self.lobby.assert_not_called()
 
@@ -124,7 +124,7 @@ class TestRecruitTask(_DebugOffTestCase):
             self.task.run()
         self.confirm.assert_called_once_with("recruit_ordinary_confirm", time_out=10, raise_if_not_found=True)
         self.assertEqual(2, self.click.call_count)
-        self.assertEqual({"招募": "待核实"}, issues)
+        self.assertEqual({"招募": "未完成"}, issues)
         self.assertFalse(self.task.is_done("recruit"))
         self.lobby.assert_not_called()
 
@@ -173,7 +173,7 @@ class TestRecruitTask(_DebugOffTestCase):
         self.result.side_effect = [WaitFailedException("未核实"), None]
         with self.task._collect_issues() as first:
             self.task.run()
-        self.assertEqual({"招募": "待核实"}, first)
+        self.assertEqual({"招募": "未完成"}, first)
         with self.task._collect_issues() as second:
             self.task.run()
         self.assertFalse(second)

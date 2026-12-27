@@ -28,7 +28,7 @@ class CashShopTask(NikkeBaseTask):
         super().__init__(*args, **kwargs)
         self.name = "付费商店"
         self.description = "自动领取付费商店中STEP UP/每日/每周/每月的免费礼包。"
-        self._pack_issues: dict[str, Literal["执行失败", "待核实"]] = {}
+        self._pack_issues: dict[str, Literal["执行失败", "未完成"]] = {}
         self._submitted_packs: set[str] = set()
 
     def _enter_cash_shop(self):
@@ -51,7 +51,7 @@ class CashShopTask(NikkeBaseTask):
 
     def _click_free_pack(self, label, box, verify):
         self._submitted_packs.add(label)
-        self._pack_issues[label] = "待核实"
+        self._pack_issues[label] = "未完成"
         self.click_box(box, after_sleep=1)
         if not self.dismiss_all_popups(time_out=10):
             raise WaitFailedException(f"{label}领取后未能确认弹窗关闭")
@@ -113,7 +113,7 @@ class CashShopTask(NikkeBaseTask):
         elif state == "sold":
             self.log_info("STEP UP 免费礼包已售罄，跳过。")
         else:
-            self._pack_issues[self._STEPUP_LABEL] = "待核实"
+            self._pack_issues[self._STEPUP_LABEL] = "未完成"
             self.log_warning("未确认 STEP UP 免费礼包状态，跳过。")
             return
         self.mark_done("cash_shop_stepup", "day")
@@ -142,7 +142,7 @@ class CashShopTask(NikkeBaseTask):
                     if not self._click_free_pack(label, buy_box, self._ordinary_sold):
                         return
                 except WaitFailedException as exc:
-                    self.log_warning(f"{label}领取待核实（当前界面 {self.current_screen()}）：{exc}")
+                    self.log_warning(f"{label}领取结果未返回（当前界面 {self.current_screen()}）：{exc}")
                     return
             else:
                 self._pack_issues.pop(label, None)

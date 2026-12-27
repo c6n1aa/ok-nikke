@@ -22,18 +22,19 @@ class DoneStateMixin:
         finally:
             _daily_issues.reset(token)
 
-    def _report_result(self, label: str, result: Literal["已完成", "无需执行", "已跳过", "暂未支持", "待核实", "执行失败"]):
+    def _report_result(self, label: str, result: Literal["已完成", "无需执行", "已跳过", "暂未支持", "未完成", "执行失败"]):
         issues = _daily_issues.get()
-        if issues is not None and result in ("执行失败", "待核实"):
+        if issues is not None and result in ("执行失败", "未完成"):
             issues[label] = result
         self.info_set(label, result)
         self.log_info(f"{label} · {result}")
 
     def _resolve_issue(self, label: str):
-        """仅移除本轮已确认恢复的同名事项。"""
         issues = _daily_issues.get()
         if issues is not None:
             issues.pop(label, None)
+        if self.info.get(label) in ("未完成", "执行失败"):
+            self.info.pop(label, None)
 
     def _now_game(self) -> datetime.datetime:
         return datetime.datetime.now(GAME_TZ)

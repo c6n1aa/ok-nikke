@@ -170,7 +170,7 @@ class TestDailyTask(TaskTestCase):
                     patch.object(self.task, 'click_box') as click, patch.object(self.task, 'log_info') as log:
                 self.task.run()
                 self.assertEqual(cap, click.call_count)
-                msg = '日常结束，请检查 每日任务奖励（待核实）。' if still_ready else '日常完成。'
+                msg = '日常已结束，每日任务奖励（未完成）。' if still_ready else '日常完成。'
                 log.assert_called_with(msg, notify=True)
 
     def test_unconfirmed_tab_remains_in_summary_until_that_tab_is_verified(self):
@@ -182,11 +182,11 @@ class TestDailyTask(TaskTestCase):
                 patch.object(self.task, "wait_ocr", side_effect=[None, box, box]), \
                 patch.object(self.task, "dismiss_all_popups") as dismiss, \
                 patch.object(self.task, "_claim_ready", side_effect=[False] * 4):
-            self.task._report_result("咨询", "待核实")
+            self.task._report_result("咨询", "未完成")
             self.task._claim_box_missions()
-            self.assertEqual(issues, {"咨询": "待核实", "每周任务奖励": "待核实"})
+            self.assertEqual(issues, {"咨询": "未完成", "每周任务奖励": "未完成"})
             self.task._claim_box_missions()
-            self.assertEqual(issues, {"咨询": "待核实"})
+            self.assertEqual(issues, {"咨询": "未完成"})
         self.assertEqual(3, click.call_count)
         self.assertEqual([call(wait_for_popup=False, time_out=5)] * 2, dismiss.call_args_list)
 
@@ -342,10 +342,10 @@ class TestDailyTask(TaskTestCase):
 
     def test_daily_pending_notification_is_scoped_to_one_run(self):
         with patch.object(self.task, "ensure_screen", return_value=True), \
-                patch.object(self.task, "_daily_end_flow", side_effect=lambda: self.task._report_result("咨询", "待核实")), \
+                patch.object(self.task, "_daily_end_flow", side_effect=lambda: self.task._report_result("咨询", "未完成")), \
                 patch.object(self.task, "log_info") as log:
             self.task.run()
-            log.assert_called_with("日常结束，请检查 咨询（待核实）。", notify=True)
+            log.assert_called_with("日常已结束，咨询（未完成）。", notify=True)
         with patch.object(self.task, "ensure_screen", return_value=True), \
                 patch.object(self.task, "_daily_end_flow"), patch.object(self.task, "log_info") as log:
             self.task.run()

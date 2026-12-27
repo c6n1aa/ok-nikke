@@ -1392,7 +1392,7 @@ class TestArkTaskRookieArena(_DebugOffTestCase):
         refresh.assert_called_once_with()
         fight.assert_not_called()
         self.assertFalse(self.task.is_done("rookie_arena"))
-        self.assertEqual({"新人竞技场": "待核实"}, issues)
+        self.assertEqual({"新人竞技场": "未完成"}, issues)
 
     def _mock_rookie_navigation(self):
         self.enterContext(patch.object(self.task, "_nav_to_arena"))
@@ -2238,7 +2238,7 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
                          [c.args[0] for c in mocks["click_box"].call_args_list])
         recover.assert_called_once()
         self.assertFalse(self.task.is_done("champion_arena"))
-        self.assertEqual({"冠军竞技场应援": "待核实"}, issues)
+        self.assertEqual({"冠军竞技场应援": "未完成"}, issues)
 
     def test_flow_cheers_red_dominant_side(self):
         stack, mocks = self._cheer_flow_mocks(red_dominant=True)

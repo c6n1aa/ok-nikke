@@ -20,7 +20,7 @@ class EventListMixin:
                 break
         for key in unmatched:
             self.log_warning(f"活动 {key} 在列表页未匹配到卡片，可能未上架、已下架或本地活动图已过期")
-            self._report_result(f"活动 {key}", "待核实")
+            self._report_result(f"活动 {key}", "未完成")
         self._exit_to_lobby()
 
     def _scan_list(self, events, processed, unmatched):
@@ -59,7 +59,7 @@ class EventListMixin:
             self._identity_authoritative = False
         label = f"活动 {identity}"
         if not entered or self._event_pending:
-            self._report_result(label, "待核实")
+            self._report_result(label, "未完成")
         else:
             self.mark_done(event_done_key(identity), "day")
             self._resolve_issue(label)

@@ -469,7 +469,7 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
         recover.assert_called_once()
         self.assertEqual(1, sum(call.args[0] == "box_coop_ready" for call in click.call_args_list))
         self.assertFalse(self.task.is_done("coop"))
-        self.assertEqual({"协同作战": "待核实"}, issues)
+        self.assertEqual({"协同作战": "未完成"}, issues)
 
     def test_coop_stops_if_count_never_reaches_zero(self):
         with self.task._collect_issues() as issues, patch.object(self.task, "ensure_screen", return_value=True), \
@@ -482,7 +482,7 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
             self.task._do_coop()
         self.assertEqual(3, battle.call_count)
         self.assertFalse(self.task.is_done("coop"))
-        self.assertEqual({"协同作战": "待核实"}, issues)
+        self.assertEqual({"协同作战": "未完成"}, issues)
 
     def test_coop_battle_timeout_raises(self):
         panel = _fake_box("box_lobby_left_side_panel", 0, 0, 100, 100)
@@ -667,7 +667,7 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         self.assertEqual(["box_solo_raid_quick_battle_feature", "box_custom_quick_battle_start"],
                          [item.args[0] for item in click.call_args_list])
         self.assertFalse(self.task.is_done("solo_raid"))
-        self.assertEqual({"个人突袭": "待核实"}, issues)
+        self.assertEqual({"个人突袭": "未完成"}, issues)
 
     def test_stop_during_solo_poll_propagates_without_actions(self):
         with patch.object(self.task, "ensure_screen", return_value=True), \
@@ -693,7 +693,7 @@ class TestRaidTaskSolo(_DebugOffTestCase):
                     patch.object(self.task, "_try_return_to_lobby"):
                 self.task._do_solo_raid()
                 self.assertFalse(self.task.is_done("solo_raid"))
-                self.assertEqual(issues, {"个人突袭": "待核实"})
+                self.assertEqual(issues, {"个人突袭": "未完成"})
                 self.assertEqual(fight.call_count, expected)
                 quick.assert_not_called()
 

@@ -84,7 +84,7 @@ class HarvestTask(NikkeBaseTask):
         if not self.try_step(self._combined_step, name="PASS", raise_on_fail=False):
             return
         if self._pass_pending:
-            self._report_result("PASS", "待核实")
+            self._report_result("PASS", "未完成")
             return
         self.mark_done("pass", "day")
         self.log_info("PASS 检查结束。")

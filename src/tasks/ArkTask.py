@@ -12,6 +12,7 @@ from ok.task.exceptions import (
 from src import event_calendar
 from src.event_calendar import WindowState
 from src.tasks.NikkeBaseTask import NikkeBaseTask
+from src.ui.i18n import tr
 
 _TOWER_NAMES = {
     1: "极乐净土",
@@ -513,7 +514,7 @@ class ArkTask(NikkeBaseTask):
             self.log_warning("新人竞技场流程多次失败，跳过")
             return
         if run.pending:
-            self._report_result("新人竞技场", "待核实")
+            self._report_result("新人竞技场", "未完成")
             return
         self.mark_done("rookie_arena", "day")
         self.log_info("新人竞技场任务完成")
@@ -815,7 +816,7 @@ class ArkTask(NikkeBaseTask):
 
         success = self.try_step(attempt, name="冠军竞技场应援", raise_on_fail=False)
         if self._cheer_pending:
-            self._report_result("冠军竞技场应援", "待核实")
+            self._report_result("冠军竞技场应援", "未完成")
             return
         if not success:
             self.log_warning("冠军竞技场应援流程多次失败，跳过")
@@ -976,15 +977,16 @@ class ArkTask(NikkeBaseTask):
         executor = getattr(og, "executor", None)
         return executor is not None and executor.current_task is not None and executor.current_task is not self
 
-    def failed_towers_message(self):  # 构造战斗失败塔的提醒文本，无失败记录返回 None。
-        if not self.failed_towers:  # 无失败记录。
-            return None  # 无需提醒。
-        unique = []  # 去重后的失败塔号列表。
-        for i in self.failed_towers:  # 遍历记录（失败重试可能重复记录）。
-            if i not in unique:  # 未记录过才加入。
-                unique.append(i)  # 加入去重列表。
-        names = "、".join(_TOWER_NAMES.get(i, f"{i}号塔") for i in unique)  # 拼接失败塔的企业名。
-        return f"今日企业塔战斗失败：{names}，请手动处理"  # 返回提醒文本。
+    def failed_towers_message(self):
+        if not self.failed_towers:
+            return None
+        unique = []
+        for i in self.failed_towers:
+            if i not in unique:
+                unique.append(i)
+        names = tr("、").join(tr(_TOWER_NAMES[i]) if i in _TOWER_NAMES else tr("{number}号塔", number=i)
+                             for i in unique)
+        return tr("今日企业塔战斗失败：{names}，请手动处理", names=names)
 
     def notify_failed_towers(self):
         message = self.failed_towers_message()

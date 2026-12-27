@@ -60,8 +60,8 @@ class RecruitTask(NikkeBaseTask):
             return
         success = self.try_step(lambda: self._do_recruit(steps), name="招募", raise_on_fail=False)
         if self._pending_recruit:
-            self.log_warning(f"{self._pending_recruit}已尝试提交，结果未确认，请核实后再运行。")
-            self._report_result("招募", "待核实")
+            self.log_warning(f"{self._pending_recruit}已尝试提交，结果未确认，本轮已停止招募。")
+            self._report_result("招募", "未完成")
             return
         if not success:
             self.log_warning("招募流程多次失败，跳过。")

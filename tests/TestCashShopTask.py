@@ -176,7 +176,7 @@ class TestCashShopTask(_DebugOffTestCase):
         self.recover.assert_called_once_with()
         self.assertEqual(3, tabs.call_count)
         self.assertEqual([call(time_out=10), call(time_out=10)], dismiss.call_args_list)
-        self.assertEqual({"STEP UP 免费礼包": "待核实", "每日免费礼包": "执行失败", "每周免费礼包": "待核实"}, issues)
+        self.assertEqual({"STEP UP 免费礼包": "未完成", "每日免费礼包": "执行失败", "每周免费礼包": "未完成"}, issues)
         self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
         self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
         self.assertFalse(self.task.is_done("cash_shop_weekly", "week"))
@@ -192,7 +192,7 @@ class TestCashShopTask(_DebugOffTestCase):
                              side_effect=[WaitFailedException(), TaskDisabledException()]) as dismiss:
             with self.task._collect_issues() as issues:
                 self.task.run()
-            self.assertEqual({"每日免费礼包": "待核实"}, issues)
+            self.assertEqual({"每日免费礼包": "未完成"}, issues)
             self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
             with self.task._collect_issues() as issues, self.assertRaises(TaskDisabledException):
                 self.task.run()
@@ -233,7 +233,7 @@ class TestCashShopTask(_DebugOffTestCase):
             self.task._do_stepup_pack()
         dismiss.assert_not_called()
         self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
-        self.assertEqual({"STEP UP 免费礼包": "待核实"}, self.task._pack_issues)
+        self.assertEqual({"STEP UP 免费礼包": "未完成"}, self.task._pack_issues)
 
     def test_stepup_already_sold_skips_click(self):
         with patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box), \
@@ -331,7 +331,7 @@ class TestCashShopTask(_DebugOffTestCase):
         self.assertEqual(2, sold.call_count)
         self.assertEqual(["免费", "cash_shop_free_package_sold_out"], [c.args[0].name for c in click.call_args_list])
         self.assertEqual([call(time_out=10), call(time_out=10)], dismiss.call_args_list)
-        self.assertEqual({"STEP UP 免费礼包": "待核实", "每日免费礼包": "待核实"}, issues)
+        self.assertEqual({"STEP UP 免费礼包": "未完成", "每日免费礼包": "未完成"}, issues)
         self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
         self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
 
@@ -389,7 +389,7 @@ class TestCashShopTask(_DebugOffTestCase):
         dismiss.assert_called_once_with(time_out=10)
         screen.assert_called_once_with("cash_shop_ordinary_page")
         self.assertFalse(self.task.is_done("cash_shop_daily", "day"))
-        self.assertEqual({"每日免费礼包": "待核实"}, self.task._pack_issues)
+        self.assertEqual({"每日免费礼包": "未完成"}, self.task._pack_issues)
 
     def test_ordinary_pack_sold_out_skips_buy(self):
         with patch.object(self.task, "_switch_nav"), \

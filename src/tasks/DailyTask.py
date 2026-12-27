@@ -16,10 +16,23 @@ from src.tasks.OutpostTask import OutpostTask
 from src.tasks.RaidTask import RaidTask
 from src.tasks.RecruitTask import RecruitTask
 from src.tasks.ShopTask import ShopTask
+from src.ui.i18n import task_label, tr
 
 
 class DailyTask(NikkeBaseTask):
     DAILY_SETTINGS_BUTTON_KEY = "点击前往日常任务设置"
+    SUB_TASKS = (
+        (HarvestTask, "收获"),
+        (OutpostDefenseTask, "歼灭"),
+        (CashShopTask, "付费商店"),
+        (ShopTask, "商店"),
+        (RecruitTask, "招募"),
+        (OutpostTask, "前哨基地"),
+        (ArkTask, "方舟"),
+        (RaidTask, "Raid"),
+        (EventTask, "活动"),
+    )
+
     _MISSION_TABS = (
         (re.compile(r"WEEKLY\s*MISSION", re.IGNORECASE), "box_mission_weekly_badge", "每周任务奖励"),
         (re.compile(r"MAIN\s*MISSION", re.IGNORECASE), "box_mission_msq_badge", "主线任务奖励"),
@@ -126,7 +139,7 @@ class DailyTask(NikkeBaseTask):
                 return
             if clicks == self._CLAIM_MAX_CLICKS:
                 self.log_warning(f"{label}点击达到上限，仍显示可领。")
-                self._report_result(label, "待核实")
+                self._report_result(label, "未完成")
                 return
             self.click_box(claim_box, after_sleep=1)
 
@@ -151,53 +164,50 @@ class DailyTask(NikkeBaseTask):
             if self.wait_ocr(match=keyword, box=subtitle, time_out=5, raise_if_not_found=False):
                 return label
             self.log_warning(f"切换到{label}后副标题未确认，跳过该页。")
-            self._report_result(label, "待核实")
+            self._report_result(label, "未完成")
         return None
 
-    def run(self):  # 父任务执行入口，按顺序编排子流程。
+    def run(self):
+        self.last_issues = ()
         self.log_info("日常开始。")
         if not self.ensure_screen("lobby", raise_on_fail=False):
+            self.last_issues = ("进入大厅",)
             self.log_error("未能进入游戏大厅，中止日常任务。")
             return
-        with self._collect_issues() as issues:
-            self._run_daily()
+        try:
+            with self._collect_issues() as issues:
+                self._run_daily()
+        finally:
+            self.info.pop("当前步骤", None)
+        self.last_issues = tuple(issues)
         if issues:
-            detail = "、".join(f"{label}（{status}）" for label, status in issues.items())
-            self.log_info(f"日常结束，请检查 {detail}。", notify=True)
+            detail = tr("、").join(tr("{label}（{status}）", label=task_label(label), status=tr(status))
+                                 for label, status in issues.items())
+            self.log_info(tr("日常已结束，{detail}。", detail=detail), notify=True)
         else:
-            self.log_info("日常完成。", notify=True)
+            self.log_info(tr("日常完成。"), notify=True)
 
     def _run_daily(self):
-        if self.config.get("收获"):  # 只有开关开启时才执行收获。
-            harvest = self.get_task_by_class(HarvestTask)  # 获取收获子任务实例。
-            if harvest is not None:  # 子任务已注册。
-                harvest.run_harvest()  # 运行收获流程；PASS 流程排在收尾之后单独运行。
-        if self.config.get("歼灭"):  # 只有开关开启时才执行歼灭。
-            self.run_task_by_class(OutpostDefenseTask)  # 运行歼灭子任务，子任务读取自己的配置。
-        if self.config.get("付费商店"):  # 只有开关开启时才执行付费商店。
-            self.run_task_by_class(CashShopTask)  # 运行付费商店子任务，子任务读取自己的配置。
-        if self.config.get("商店"):  # 只有开关开启时才执行商店。
-            self.run_task_by_class(ShopTask)  # 运行商店子任务，子任务读取自己的配置。
-        if self.config.get("招募"):  # 只有开关开启时才执行招募。
-            self.run_task_by_class(RecruitTask)  # 运行招募子任务，子任务读取自己的配置。
-        if self.config.get("前哨基地"):  # 只有开关开启时才执行前哨基地。
-            self.run_task_by_class(OutpostTask)  # 运行前哨基地子任务（派遣/咨询），子任务读取自己的配置。
-        if self.config.get("方舟"):  # 只有开关开启时才执行方舟。
-            self.run_task_by_class(ArkTask)  # 运行方舟子任务，子任务读取自己的配置。
-        if self.config.get("Raid"):  # 只有开关开启时才执行讨伐。
-            self.run_task_by_class(RaidTask)  # 运行讨伐子任务，子任务读取自己的配置。
-        if self.config.get("活动"):  # 只有开关开启时才执行活动。
-            self.run_task_by_class(EventTask)  # 运行活动子任务，子任务读取自己的配置。
-        # 后续新增子流程时，在此追加相同的开关判断和 run_task_by_class 调用即可。
-        if self.config.get("方舟"):  # 只有开启方舟子流程才需要检查失败塔提醒。
-            ark = self.get_task_by_class(ArkTask)  # 获取方舟子任务实例。
-            if ark is not None:  # 子任务已注册。
-                message = ark.failed_towers_message()  # 读取本次运行的战斗失败塔记录。
-                if message:  # 存在战斗失败的塔。
-                    self.log_info(message, notify=True)  # 在所有日常子任务执行完成后统一提醒。
-        if not self.try_step(self._daily_end_flow, name="日常收尾", raise_on_fail=False):  # 收尾流程失败不回滚已完成的子任务，恢复重试耗尽后记录并跳过。
-            self.log_warning("日常收尾流程失败，已跳过。")  # 记录收尾结果，便于排查。
-        if self.config.get("收获"):  # PASS 流程在收获子任务内，只有开关开启时才执行。
-            harvest = self.get_task_by_class(HarvestTask)  # 获取收获子任务实例。
-            if harvest is not None:  # 子任务已注册。
-                harvest.run_pass()  # 运行 PASS 流程，须排在收尾之后。
+        if self.config.get("收获"):
+            self.info_set("当前步骤", "收获")
+            harvest = self.get_task_by_class(HarvestTask)
+            if harvest is not None:
+                harvest.run_harvest()
+        for task_class, key in self.SUB_TASKS[1:]:
+            if self.config.get(key):
+                self.info_set("当前步骤", key)
+                self.run_task_by_class(task_class)
+        if self.config.get("方舟"):
+            ark = self.get_task_by_class(ArkTask)
+            if ark is not None:
+                message = ark.failed_towers_message()
+                if message:
+                    self.log_info(message, notify=True)
+        self.info_set("当前步骤", "领取任务奖励")
+        if not self.try_step(self._daily_end_flow, name="日常收尾", raise_on_fail=False):
+            self.log_warning("日常收尾流程失败，已跳过。")
+        if self.config.get("收获"):
+            harvest = self.get_task_by_class(HarvestTask)
+            if harvest is not None:
+                self.info_set("当前步骤", "PASS")
+                harvest.run_pass()

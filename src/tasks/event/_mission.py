@@ -251,4 +251,4 @@ class EventMissionMixin:
 
         self._event_pending = True
         self.save_failure_screenshot(label)
-        self._report_result(label, "待核实")
+        self._report_result(label, "未完成")

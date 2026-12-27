@@ -158,7 +158,7 @@ class OutpostTask(NikkeBaseTask):
             self.log_warning("咨询流程多次失败，跳过")
             return
         if self._advise_pending:
-            self._report_result("咨询", "待核实")
+            self._report_result("咨询", "未完成")
             return
         self.mark_done("advise", "day")
         self.log_info("咨询任务完成")

@@ -259,12 +259,12 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, '_enter_and_probe', side_effect=[False, True]), \
                 patch.object(self.task, '_recover_to_lobby', side_effect=[False, True, True]) as recover, \
                 patch.object(self.task, '_report_result', wraps=self.task._report_result) as report:
-            self.task._report_result('活动 Y', '待核实')
+            self.task._report_result('活动 Y', '未完成')
             self.task._report_result('剧情', '执行失败')
             self.assertTrue(self.task.try_step(self.task._process_event_list, name='活动列表处理', raise_on_fail=False))
         self.assertEqual([call(), call(), call()], recover.call_args_list)
-        report.assert_has_calls([call('活动 X', '待核实'), call('活动 X', '已完成')])
-        self.assertEqual({'活动 Y': '待核实', '剧情': '执行失败'}, issues)
+        report.assert_has_calls([call('活动 X', '未完成'), call('活动 X', '已完成')])
+        self.assertEqual({'活动 Y': '未完成', '剧情': '执行失败'}, issues)
         self.assertTrue(self.task.is_done(event_done_key('X')))
 
     def test_process_event_list_keeps_unmatched_event_pending(self):
@@ -3166,7 +3166,7 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, "click_box") as click, patch.object(self.task, "_report_result") as report:
             self.task._claim_mission_rewards("challenge")
         click.assert_not_called()
-        report.assert_called_once_with("活动成就奖励", "待核实")
+        report.assert_called_once_with("活动成就奖励", "未完成")
         self.assertTrue(self.task._event_pending)
 
     def test_achievement_recheck_claims_at_new_position_if_button_lights_up(self):

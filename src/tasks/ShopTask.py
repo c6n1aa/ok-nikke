@@ -82,9 +82,9 @@ class ShopTask(NikkeBaseTask):
         self.default_config.update({
             "普通商店": True,
             "竞技场商店": False,
-            "优先购买列": [""],
+            "优先购买列": [],
             "废铁商店": False,
-            "废铁骨架优先购买列": [""],
+            "废铁骨架优先购买列": [],
             "破碎核心货币购买列": ["珠宝"],
         })
         self.config_description.update({
@@ -190,7 +190,7 @@ class ShopTask(NikkeBaseTask):
         result = self._wait_outcome(lambda: self._purchase_result(cell), time_out=5, interval=0.1,
                                     stable=0.35, immediate=("insufficient", "reward"))
         if result is None:
-            raise WaitFailedException("购买结果待核实，停止当前商店购买")
+            raise WaitFailedException("购买结果未返回，停止当前商店购买")
         if result == "insufficient":
             self._purchase_pending = False
             self.log_warning("资金不足，停止当前商店购买。")
@@ -390,7 +390,7 @@ class ShopTask(NikkeBaseTask):
                 buy()
             except WaitFailedException as exc:
                 if self._purchase_pending:
-                    self._report_result(name, "待核实")
+                    self._report_result(name, "未完成")
                     raise
                 self.log_warning(f"{name}失败，跳过：{exc}")
                 continue

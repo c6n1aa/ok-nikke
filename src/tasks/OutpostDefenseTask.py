@@ -21,6 +21,7 @@ class OutpostDefenseTask(NikkeBaseTask):
         self.default_config.update({
             "使用珠宝歼灭次数": 0,
         })
+        self.config_type["使用珠宝歼灭次数"] = {"min": 0, "max": 10}
         self.config_description.update({
             "使用珠宝歼灭次数": "每个游戏日使用珠宝歼灭的总上限（含手动），0 表示仅免费。清除完成状态不重置额度。",
         })
@@ -52,7 +53,7 @@ class OutpostDefenseTask(NikkeBaseTask):
             self.log_warning("歼灭流程失败，跳过。")
             return
         if self._wipe_uncertain:
-            self._report_result("珠宝歼灭", "待核实")
+            self._report_result("珠宝歼灭", "未完成")
             return
         self.mark_done("outpost_defense", "day")
         self.log_info("歼灭完成。")
@@ -153,7 +154,7 @@ class OutpostDefenseTask(NikkeBaseTask):
             status = self._gem_budget(remaining, reserve=True, day=day)
             if status != "allowed":
                 self._wipe_uncertain = status == "pending"
-                self.log_info("珠宝歼灭已达当日上限。" if status == "limit" else "上次珠宝歼灭待核实。")
+                self.log_info("珠宝歼灭已达当日上限。" if status == "limit" else "上次珠宝歼灭结果不明，本轮已跳过。")
                 return False
             self._wipe_uncertain = True
             self.wait_click_feature("wipe_out_with_gem", time_out=10, raise_if_not_found=True, after_sleep=1)
