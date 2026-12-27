@@ -19,6 +19,12 @@
   - 翻译或校对时先查[四语术语表](i18n/glossary.md)，按语境复用已有译名。表中缺少的游戏专有名词，先查对应语言的 NIKKE Wiki，核实后再补入表中并附来源链接。
 - `deploy` 仅用于发版和创建版本标签。普通提交、推送和合并不触发发版。
 
+## 更新日志
+
+- 后续每个正式版和预发布版都在 `changelog/<tag>.md` 中写简体中文和英文两版，依次用 `### 更新日志`、`### Release Notes` 分隔。两版按相同顺序说明用户能感知的变化、关联问题及升级注意事项。历史单语日志保留原样。
+- 生成草稿后主动改写并翻译每条提交摘要，核对两版含义一致。不要直接复制英文提交记录充当中文正文。启动器或便携包布局变更时，两版都要说明需重新下载完整包。
+- 打标签前运行 `release_notes.py --tag <tag> --check-bilingual` 并检查生成的 Release 正文。完整命令和格式见[发布文档](docs/release.md)。日志随代码提交，供「关于」页、GitHub Release 和 CNB 镜像共用。
+
 ## 任务与识别
 
 - 界面集中注册在 `src/screens.py` 的 `SCREENS`。用 `transition()` 确认进入、`ensure_screen()` 就位、`try_step` 仅包一层子流程入口。禁止自行重试或回大厅，详见[导航与恢复](docs/screen-and-recovery.md)。

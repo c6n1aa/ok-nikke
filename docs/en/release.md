@@ -13,7 +13,7 @@ ok-nikke/
 ├── ok-nikke.exe            # entry shim: self-elevates (UAC) and launches python\pythonw.exe main.py with cwd = package root
 ├── python/                 # python-build-standalone (relocatable, ships pip); dependencies live in its Lib/site-packages
 ├── git/                    # MinGit (cmd/git.exe) used by in-app updates for fetch/checkout
-├── src/ assets/ icons/ i18n/ main.py main_debug.py update.py
+├── src/ assets/ icons/ i18n/ changelog/ main.py main_debug.py update.py
 ├── version.txt             # version number (written by the build, maintained by update.py; never committed)
 └── configs/update.json     # update source (channel: auto|github|cnb)
 ```
@@ -29,25 +29,44 @@ Pull requests run the read-only `.github/workflows/check.yml` workflow, covering
 - `.github/scripts/sync_cnb.py` mirrors the entire Git tree of the release tag, writing the generated release notes to `changelog/<tag>.md` as the only override. Each release removes obsolete files from CNB’s `main` while preserving mirror history and older tags. Uncommitted build artifacts stay out of the mirror. A rerun skips an identical tag and stops on conflicting content.
 - `launcher/`: entry shim sources (`launcher.c`, `launcher.manifest`, `launcher.rc`) plus `build.py` (auto-detects MinGW or MSVC). Changing the icon/elevation requires a new release — **the entry exe, `python/` and `git/` cannot be updated through git**.
 - `update.py` uses the standard library to manage in-app updates. It fetches the target tag, runs `pip install --no-deps` if needed, checks out the code, writes the version and restarts the app. Use `--list-tags` to check for updates.
-- `.github/scripts/release_notes.py`: release-note and changelog generation (standard library only) - the full release body by default, or just the changelog section with `--changelog-only` (what `deploy` uses for `changelog/<tag>.md`, see below).
-- `changelog/<tag>.md` supplies the changelog for GitHub Releases and offline in-app update notes.
+- `.github/scripts/release_notes.py` uses only the Python standard library. It drafts and checks bilingual notes, then combines the reviewed text with download and comparison links in `release_notes.md`.
+- Commit `changelog/<tag>.md` with the release. The app, GitHub Releases and the CNB mirror share this file.
 
-## Release Notes
+## Bilingual Release Notes
 
-The GitHub Release body is no longer hard-coded: before creating the release, CI runs `.github/scripts/release_notes.py` to write `release_notes.md` and passes it to `softprops/action-gh-release` via `body_path`. Rules:
+Every stable, beta and alpha release includes Simplified Chinese and English notes. **Commit the code, write and review the notes, then tag the release.** Use one UTF-8 file per tag. Keep the two level-three headings shown below. Use level-four headings to group changes as needed.
 
-- **Commit the code, generate the changelog, then tag the release.** Before tagging, `deploy` runs `release_notes.py --tag <tag> --changelog-only --out changelog/<tag>.md`. The script reads only committed changes from the previous tag through `HEAD`. Review the changelog. Use `git commit --amend --no-edit` only for a new, unpushed commit created for this release. Otherwise, commit the changelog separately.
-- CI prefers the tagged `changelog/<tag>.md`. Write manual entries for players in Simplified Chinese. Group them under `#### 新功能`, `#### 性能优化` and `#### 问题修复` as needed, reference issues as `（#12）` and omit the outer `### 更新日志` heading.
-- **Auto-generated fallback**: when `changelog/<tag>.md` is missing, the script classifies the non-merge commits in `<previous tag>..<tag>` — `feat` features, `fix` fixes, `perf` performance, `revert`/`refactor` other changes; `docs`/`chore`/`ci`/`test`/`build`/`style` stay hidden unless nothing else remains; entries marked `!` or with a `BREAKING CHANGE` body get their own section. The previous tag is the closest `v*` tag; a first release simply says so.
-- Both modes append: a prerelease notice (tags containing `-`), the download section (portable zip link) and a full-changelog compare link; when `launcher/` changed in the range they also tell users to re-download the full package (the entry exe cannot be delivered through in-app git updates) - as a block quote in auto mode, as a bullet in a `--changelog-only` file.
-- Preview locally without releasing (`release_notes.md` is git-ignored, safe to write at the repo root):
+```markdown
+### 更新日志
 
-  ```powershell
-  # full release body
-  .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag v0.2.0 --out release_notes.md
-  # changelog only (the command deploy runs; overwrites the file)
-  .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag v0.2.0 --changelog-only --out changelog/v0.2.0.md
-  ```
+#### 问题修复
+
+- 修复恢复默认设置后，重启应用仍沿用旧主题的问题（#12）。
+
+### Release Notes
+
+#### Bug fixes
+
+- Resetting the app to its defaults now restores the system theme after a restart (#12).
+```
+
+1. Set `$tag` to the planned tag and generate a draft with the commands below. Review any existing draft in place. The script groups non-merge commits since the previous `v*` tag by type and supplies the same source summaries for both languages. It uses `HEAD` if the target tag does not exist yet.
+2. **Rewrite and translate each entry for players.** Omit internal maintenance. Keep the features, fixes, issue references, limitations and upgrade steps aligned. Changes to `launcher/` add a full-package download reminder to both drafts. Include the same warning manually when the portable package layout changes.
+3. Check and preview the notes. The check flags missing sections, missing body text and duplicated source lines. Review the two versions for accuracy and consistency. The script adds the prerelease notice and the download and comparison links.
+
+```powershell
+# Generate a draft only when the file is missing
+if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
+    .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --changelog-only --out "changelog/$tag.md"
+}
+
+# Run after writing both versions
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-bilingual
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --out "dev_tools/release-$tag.md"
+Get-Content -LiteralPath "dev_tools/release-$tag.md"
+```
+
+Commit the reviewed `changelog/<tag>.md` before tagging. Use `git commit --amend --no-edit` only for a new, unpushed commit created for this release. Otherwise, commit the notes separately. CI passes the generated `release_notes.md` to `softprops/action-gh-release` via `body_path`. The script still reads older single-language notes and can reconstruct a historical release body from commits if a file is missing.
 
 ## Release Artifact
 
@@ -63,7 +82,7 @@ In-app updates are fully handled by `update.py` (git tag semantics, upgrades and
 2. The app checks the portable directory before quitting. The updater repeats the check before writing files. It checks the version, launcher, bundled Python and Git, and the identity and status of an existing update repository. If it detects a development checkout, linked worktree or local changes, keep the original directory and extract a fresh package separately.
 3. The updater waits for the previous process to exit, creates a Git baseline on the first run, and fetches the target tag. It installs changed dependencies before running `git checkout --no-overwrite-ignore <tag>` and writing `version.txt`. See `logs/update.log` for details.
 4. **Stable releases only**: prereleases (tags containing `-`, e.g. `v0.2.0-beta.1`) never raise the navigation badge and never appear in the version dropdown (see `is_prerelease` in `src/update_config.py`, which shares its rule with `update.py.version_key`); users who want a prerelease download it manually from the Release page. The dropdown lists the five most recent stable tags (`update_config.selectable_versions` / `MAX_VERSION_OPTIONS`), excluding the current version; selecting an older tag turns the button into "Downgrade".
-5. **Update notes** are read offline on the About page. `src/update_config.py` extracts the changelog from `changelog/<tag>.md` and converts it to plain text. If the file is missing from the GitHub tag, users updating from GitHub see no notes. The CNB sync writes the release notes generated by CI.
+5. **Release notes** appear in About. The app reads the installed version from the package, or the most recent local release in a source checkout. A newer or explicitly selected release appears alongside it. The app requests missing target notes from the selected update source only while About is visible. Chinese locales prefer Chinese. Other locales prefer English. If only one version is available, the app shows it in every locale. Both the portable package and the CNB mirror support this format.
 
 **Release checklist** — When upgrading the framework, update `pyproject.toml`, run `uv lock` and `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt`, then commit both lock files with the release code. Leave `version.txt` and `version.txt.prev` out of Git. The build and updater manage them.
 

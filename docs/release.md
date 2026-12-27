@@ -13,7 +13,7 @@ ok-nikke/
 ├── ok-nikke.exe            # 入口 shim：自身提权(UAC) + 以包根为 cwd 拉起 python\pythonw.exe main.py
 ├── python/                 # python-build-standalone（可重定位，自带 pip），依赖装在其 Lib/site-packages
 ├── git/                    # MinGit（cmd/git.exe），供应用内更新 fetch/checkout
-├── src/ assets/ icons/ i18n/ main.py main_debug.py update.py
+├── src/ assets/ icons/ i18n/ changelog/ main.py main_debug.py update.py
 ├── version.txt             # 版本号（build 写、update.py 维护；不入 git）
 └── configs/update.json     # 更新源（channel: auto|github|cnb）
 ```
@@ -31,25 +31,44 @@ ok-nikke/
 - `.github/scripts/sync_cnb.py` 以发布标签的完整 Git 文件树为准，只将 `changelog/<tag>.md` 替换或补写为 CI 生成的发布说明。下一次发布会从 CNB 的 `main` 移除源码中已删除的文件，保留镜像提交历史和旧标签。未提交的构建产物不会同步。重复发布同名标签时，内容一致则跳过，内容不同则停止。
 - `launcher/`：入口 shim 源码（`launcher.c` / `launcher.manifest` / `launcher.rc`）与构建脚本 `build.py`（MinGW 或 MSVC 自动探测）。改图标/提权行为后需重新发版——**入口 exe 与 `python/`、`git/` 都无法通过 git 更新**。
 - `update.py` 用标准库实现应用内更新。拉取目标标签后，先按需执行 `pip install --no-deps`，再检出代码、写入版本号并重启应用。`--list-tags` 用于检查更新。
-- `.github/scripts/release_notes.py`：Release 正文与更新日志生成（纯标准库）——默认输出完整 Release 正文，`--changelog-only` 只输出「更新日志」正文（`deploy` 生成 `changelog/<tag>.md` 用，见下节）。
-- `changelog/<tag>.md` 提供 GitHub Release 的更新日志和应用内离线更新说明。
+- `.github/scripts/release_notes.py` 只使用标准库。它生成双语草稿、检查中英文正文，并将定稿与下载和版本比较链接合并成 `release_notes.md`。
+- `changelog/<tag>.md` 随标签提交，供应用、GitHub Release 和 CNB 镜像使用。
 
-## 更新日志（Release 正文）
+## 双语更新日志
 
-GitHub Release 的正文不再写死：CI 在创建 Release 前用 `.github/scripts/release_notes.py` 生成 `release_notes.md`，再以 `body_path` 交给 `softprops/action-gh-release`。规则：
+每次发布正式版、beta 或 alpha 都要撰写简体中文和英文两版。**先提交代码，再生成并审校日志，最后打标签。** 每个版本只用一个 UTF-8 文件。两个三级标题固定为 `### 更新日志` 和 `### Release Notes`，各节内按需使用四级标题。示例格式如下。
 
-- **先提交代码，再生成日志，最后打标签。** `deploy` 在打标签前运行 `release_notes.py --tag <tag> --changelog-only --out changelog/<tag>.md`。脚本只读取上一个标签到 `HEAD` 的已提交历史。检查日志后，仅可用 `git commit --amend --no-edit` 合入本次新建、尚未推送的发布提交。其他情况单独提交日志。
-- CI 优先使用标签中的 `changelog/<tag>.md`。需要手写时使用面向玩家的简体中文，按需用 `#### 新功能`、`#### 性能优化`、`#### 问题修复` 分组，关联问题写成 `（#12）`，省略外层的 `### 更新日志` 标题。
-- **自动生成回退**：`changelog/<tag>.md` 不存在时，CI 解析 `<上一个 tag>..<tag>` 的非 merge 提交并分节——`feat` 新功能、`fix` 问题修复、`perf` 性能优化、`revert`/`refactor` 等其他改动；`docs`/`chore`/`ci`/`test`/`build`/`style` 不单列（全部被过滤时兜底进「其他改动」）；标题带 `!` 或正文含 `BREAKING CHANGE` 的条目进「不兼容变更」节。上一个 tag 按仓库内的 `v*` tag 计算，首个版本写「首个版本发布。」。
-- 两种模式都会附加：预发布说明（tag 含 `-`）、`下载说明`（便携 zip 链接）与「完整变更记录」compare 链接；区间内 `launcher/` 有改动时会提示重新下载完整包（入口 exe 无法通过应用内 git 更新交付；**包结构变化没有自动检测**，需人工加条目）——自动生成模式是一条引用块，`--changelog-only` 生成的文件里则是一条条目。
-- 本地预览（不发版、不改远端；`release_notes.md` 已 gitignore，可放心写到仓库根）：
+```markdown
+### 更新日志
 
-  ```powershell
-  # 完整 Release 正文
-  .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag v0.2.0 --out release_notes.md
-  # 只生成 changelog 文件（deploy 用的那条命令；会覆盖同名文件）
-  .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag v0.2.0 --changelog-only --out changelog/v0.2.0.md
-  ```
+#### 问题修复
+
+- 修复恢复默认设置后，重启应用仍沿用旧主题的问题（#12）。
+
+### Release Notes
+
+#### Bug fixes
+
+- Resetting the app to its defaults now restores the system theme after a restart (#12).
+```
+
+1. 将 `$tag` 设为计划发布的标签。运行下列命令生成草稿。已有手写文件时跳过生成，直接审校。脚本读取上一个 `v*` 标签到目标提交的非合并提交，新标签尚不存在时使用 `HEAD`。脚本按提交类型分组，为两个语言区提供相同的提交摘要作为写作素材。
+2. **逐条改写并翻译。** 用玩家能看懂的语言说明影响，省略内部维护。两版的功能、修复、问题编号、限制及升级步骤应一一对应。修改 `launcher/` 时脚本会在两版附加重新下载完整便携包的提示。包布局变化时需要主动补上相同提示。
+3. 运行双语检查和预览。检查会识别缺少语言区、缺少正文和重复的原文，语义和准确性由发版者核对。预发布提示、下载链接和版本比较链接由脚本添加。
+
+```powershell
+# 仅在草稿不存在时生成
+if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
+    .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --changelog-only --out "changelog/$tag.md"
+}
+
+# 撰写两版正文后检查和预览
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-bilingual
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --out "dev_tools/release-$tag.md"
+Get-Content -LiteralPath "dev_tools/release-$tag.md"
+```
+
+将审校后的 `changelog/<tag>.md` 提交到标签对应的提交。仅可用 `git commit --amend --no-edit` 合入本次新建、尚未推送的发布提交，其他情况单独提交日志。CI 通过 `body_path` 将生成的 `release_notes.md` 交给 `softprops/action-gh-release`。旧版单语日志仍可读取，缺少历史文件时脚本保留从提交生成发布说明的兼容逻辑。
 
 ## 发布产物
 
@@ -65,7 +84,7 @@ GitHub Release 的正文不再写死：CI 在创建 Release 前用 `.github/scri
 2. 应用在退出前检查便携包，`update.py --target <tag> --wait-pid <本进程>` 在写入前复核。首次更新检查版本、入口、内置 Python 与 Git 等文件，后续还检查更新仓库的身份及工作区状态。发现开发目录、外部工作树或本地修改时，请保留原目录，另行解压完整便携包。
 3. 通过检查后等待旧进程退出，首次更新建立 Git 基线，再拉取目标标签。依赖指纹变化时先安装依赖，随后执行 `git checkout --no-overwrite-ignore <tag>` 并写入 `version.txt`。更新日志见 `logs/update.log`。
 4. **只对正式版提示**：含 `-` 的预发布（如 `v0.2.0-beta.1`）不亮导航徽标、不进版本下拉（判定见 `src/update_config.py` 的 `is_prerelease`，与 `update.py` 的 `version_key` 同源）；需要试预发布的用户到 Release 页手动下载。版本下拉只列最近 5 个正式版（`update_config.selectable_versions` / `MAX_VERSION_OPTIONS`），排除当前版本，选中更旧的版本按钮变「降级」。
-5. **更新说明**由「关于」页离线读取。`src/update_config.py` 从 `changelog/<tag>.md` 提取更新日志并转成纯文本。GitHub 标签缺少该文件时，通过 GitHub 更新的用户看不到日志。CNB 同步时会写入 CI 生成的发布说明。
+5. **更新日志**常驻「关于」页。当前版本的说明从包内读取，源码模式显示本地最近的版本。发现新版或主动选择其他版本时，会同时预览目标版本。仅在页面可见且缺少目标日志时向所选更新源请求。简体和繁体中文界面优先显示中文，其他界面优先显示英文，单语日志直接显示已有内容。兼容便携包内的日志和 CNB 的完整发布说明。
 
 **发布检查**　升级框架时同步修改 `pyproject.toml`，运行 `uv lock` 和 `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt`，将两份锁文件随发布代码提交。`version.txt` 和 `version.txt.prev` 由构建与更新流程维护，不入仓。
 

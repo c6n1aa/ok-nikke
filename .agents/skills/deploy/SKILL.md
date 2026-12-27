@@ -36,14 +36,24 @@ $tag = .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py $cha
 ## 提交与更新日志
 
 1. 按文件暂存并检查 `git diff --cached`，创建本次发布提交，确认 `HEAD` 正确。没有待提交改动时，直接从已确认的发布目标生成日志，单独提交新增日志，不创建空提交。
-2. 脚本只读取已提交历史。打标签前为每个版本生成随包分发的日志。
+2. 脚本只读取已提交历史。为正式版和预发布版生成双语草稿。同名文件已有内容时直接审校，保留手写条目。
 
 ```powershell
-.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --changelog-only --out "changelog/$tag.md"
+if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
+    .\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --changelog-only --out "changelog/$tag.md"
+}
 ```
 
-3. 检查日志。用户明确要求撰写更新日志时，用面向玩家的简体中文改写，按需使用 `#### 新功能`、`#### 性能优化`、`#### 问题修复`，省略内部变更和外层标题。关联问题写作 `（#12）`，确实解决时在提交正文使用 `Closes #12`。保留启动器变更的重新下载提示，包布局变更时手动补充。
-4. 只暂存 `changelog/$tag.md` 并核对差异。若本节第 1 步创建了尚未推送的发布提交，用 `git commit --amend --no-edit` 合入。否则单独提交日志。禁止改写已推送的提交。
+3. 每次发版都主动撰写两版面向玩家的日志。保留 `### 更新日志` 和 `### Release Notes` 两个三级标题，先写简体中文，再写自然英文。按需用四级标题分组，省略内部变更。逐条核对功能、限制、问题编号和顺序，清除原始提交摘要。关联问题写作 `（#12）` 或 `(#12)`，确实解决时在提交正文使用 `Closes #12`。启动器或包布局变更时两版都要保留重新下载完整便携包的提示。
+4. 执行以下命令，检查双语正文以及最终发布说明。草稿中的条目取自提交历史，脚本不负责翻译。遇到检查失败先修订，复查通过后再继续。
+
+```powershell
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-bilingual
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --out "dev_tools/release-$tag.md"
+Get-Content -LiteralPath "dev_tools/release-$tag.md"
+```
+
+5. 只暂存 `changelog/$tag.md` 并核对差异。若本节第 1 步创建了尚未推送的发布提交，用 `git commit --amend --no-edit` 合入。否则单独提交日志。禁止改写已推送的提交。
 
 ## 打标签与推送
 

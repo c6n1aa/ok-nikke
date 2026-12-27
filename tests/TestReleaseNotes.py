@@ -1,10 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# 仅本测试文件：mock 出来的 find_one/load_snapshot 返回值已知非空，直接取属性；src/ 仍由这两条规则把关。
-"""`.github/scripts/release_notes.py`（Release 正文生成）的单元测试。
-
-不联网、不发版：解析/分节/渲染用纯函数覆盖；再用一个真实临时 git 仓库验证
-「上一个 tag 查找、区间日志、launcher 变更检测、build_body 手写覆盖」几条 git 路径。
-"""
+# pyright: reportOptionalMemberAccess=false
 
 import importlib.util
 import subprocess
@@ -13,12 +7,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from src.update_config import release_notes_text
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / '.github' / 'scripts' / 'release_notes.py'
 
 spec = importlib.util.spec_from_file_location('release_notes', SCRIPT)
 release_notes = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = release_notes  # dataclasses 解析字符串注解时要求模块已注册
+sys.modules[spec.name] = release_notes
 spec.loader.exec_module(release_notes)
 
 
@@ -27,7 +23,6 @@ def commit(subject, body=''):
 
 
 class TestParseCommit(unittest.TestCase):
-
     def test_conventional_with_scope(self):
         parsed = commit('feat(outpost): open the wipe-out dialog in one place')
         self.assertEqual(parsed.type, 'feat')
@@ -49,7 +44,6 @@ class TestParseCommit(unittest.TestCase):
 
 
 class TestRenderBody(unittest.TestCase):
-
     def render(self, commits, **kwargs):
         options = {'tag': 'v0.3.0', 'prev_tag': 'v0.2.0', 'repo': 'o/r'}
         options.update(kwargs)
@@ -112,8 +106,6 @@ class TestRenderBody(unittest.TestCase):
 
 
 class TestRenderChangelog(unittest.TestCase):
-    """只输出「更新日志」正文（deploy 写 changelog/<tag>.md 用）。"""
-
     def render(self, commits, **kwargs):
         options = {'tag': 'v0.3.0', 'prev_tag': 'v0.2.0'}
         options.update(kwargs)
@@ -136,10 +128,19 @@ class TestRenderChangelog(unittest.TestCase):
 
     def test_first_release(self):
         self.assertEqual('首个版本发布。', self.render([], prev_tag=None))
+        self.assertEqual('First release.', self.render([], prev_tag=None, english=True))
+
+    def test_bilingual_review_requires_two_distinct_bodies(self):
+        for sample in ('', '- 修复了', '### 更新日志\n- 中文',
+                       '### 更新日志\n#### 修复\n### Release Notes\n- Fixed.',
+                       '### 更新日志\n- Fixed.\n### Release Notes\n- Fixed.',
+                       '### 更新日志\n- 修复。\n### Release Notes\n#### Bug fixes',
+                       '### 更新日志\n- 修复。\n- copied\n### Release Notes\n- copied'):
+            with self.subTest(text=sample), self.assertRaises(ValueError):
+                release_notes.validate_bilingual(sample)
 
 
 class TestGitBacked(unittest.TestCase):
-
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
         self.addCleanup(self._temp.cleanup)
@@ -180,7 +181,6 @@ class TestGitBacked(unittest.TestCase):
         self.assertIn('**完整变更记录**', body)
 
     def test_changelog_is_generated_before_the_tag_exists(self):
-        """deploy 在打 tag 之前生成 changelog/<tag>.md：区间终点退化为 HEAD。"""
         self.commit_all('feat(a): first')
         self.git('tag', '-a', 'v0.1.0', '-m', 'v0.1.0')
         (self.root / 'launcher').mkdir()
@@ -194,9 +194,12 @@ class TestGitBacked(unittest.TestCase):
         text = release_notes.build_changelog(self.root, 'v0.2.0')
         self.assertIn('- **b**: second', text)
         self.assertIn(f'- {release_notes.LAUNCHER_HINT}', text)
-        self.assertNotIn('### 更新日志', text)
+        self.assertIn(f'- {release_notes.ENGLISH_LAUNCHER_HINT}', text)
+        self.assertIn('### 更新日志\n\n#### 问题修复', text)
+        self.assertIn('### Release Notes\n\n#### Bug fixes', text)
+        with self.assertRaises(ValueError):
+            release_notes.validate_bilingual(text)
 
-        # 打完 tag 后（CI 视角）生成结果必须一致
         self.git('tag', '-a', 'v0.2.0', '-m', 'v0.2.0')
         self.assertEqual(text, release_notes.build_changelog(self.root, 'v0.2.0'))
 
@@ -210,6 +213,32 @@ class TestGitBacked(unittest.TestCase):
         text = out.read_text(encoding='utf-8')
         self.assertIn('- **b**: second', text)
         self.assertNotIn('下载说明', text)
+        self.assertLess(text.index('### 更新日志'), text.index('### Release Notes'))
+
+    def test_reviewed_log_survives_packaging_and_cnb_body_without_duplicate_titles(self):
+        self.commit_all('fix(about): raw commit summary')
+        tag = 'v0.2.0-beta.1'
+        notes = self.root / 'changelog' / f'{tag}.md'
+        notes.parent.mkdir()
+        reviewed = ('### 更新日志\n\n#### 问题修复\n\n- 修复了清单显示。\n\n'
+                    '### Release Notes\n\n#### Bug fixes\n\n- Fixed shopping lists.\n')
+        notes.write_text(reviewed, encoding='utf-8-sig')
+        initial = notes.read_bytes()
+        args = ['--root', str(self.root), '--tag', tag]
+        self.assertEqual(0, release_notes.main([*args, '--check-bilingual']))
+        release = self.root / 'release_notes.md'
+        self.assertFalse(release.exists())
+        self.assertEqual(0, release_notes.main([*args, '--out', str(release)]))
+        self.assertEqual(initial, notes.read_bytes())
+        body = release.read_text(encoding='utf-8')
+        self.assertEqual(1, body.count('### 更新日志'))
+        self.assertEqual(1, body.count('### Release Notes'))
+        self.assertIn('prerelease', body)
+        self.assertNotIn('raw commit summary', body)
+        for locale, expected in (('zh_CN', '【问题修复】\n• 修复了清单显示。'),
+                                 ('en_US', 'Bug fixes\n• Fixed shopping lists.')):
+            self.assertEqual(expected, release_notes_text(reviewed, locale))
+            self.assertEqual(expected, release_notes_text(body, locale))
 
     def test_handwritten_file_overrides_git_log(self):
         self.commit_all('feat(a): first')
