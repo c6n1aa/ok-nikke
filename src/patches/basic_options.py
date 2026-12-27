@@ -5,17 +5,12 @@ from ok import Logger
 
 logger = Logger.get_logger(__name__)
 
-# 基础设置中新增的启动器相关选项
 LAUNCHER_PATH_KEY = '启动器路径'
-
-# 后台触发任务轮询间隔(毫秒)，调高可降低系统资源占用
+AUTO_DAILY_KEY = '启动游戏后自动启动日常'
 TRIGGER_INTERVAL_KEY = 'Trigger Interval'
 TRIGGER_INTERVAL_MS = 100
-
-# 正式版隐藏 MCP 开关；开发时用 `python -m ok mcp` / `--mcp` 入口。
 MCP_SERVER_KEY = getattr(_global_config_module, 'ENABLE_MCP_SERVER', 'Enable MCP Server')
 
-# 与本项目无关、需要在基础设置中隐藏入口的选项（保留配置键与默认值）
 _BASIC_OPTIONS_HIDDEN_KEYS = [
     'Mute Game while in Background',
     'Auto Resize Game Window',
@@ -25,35 +20,34 @@ _BASIC_OPTIONS_HIDDEN_KEYS = [
 
 _basic_options_extra_default = {
     LAUNCHER_PATH_KEY: '',
+    AUTO_DAILY_KEY: False,
 }
 _basic_options_extra_type = {
     LAUNCHER_PATH_KEY: {
         'type': 'file_selector',
         'selector_type': 'file',
         'dialog_title': '选择 NIKKE 启动器文件',
-        'filter': '所有文件 (*)',
+        'filter': 'NIKKE 启动器 (*.exe *.lnk);;所有文件 (*)',
         'initial_directory': 'desktop',
     },
 }
 _basic_options_extra_description = {
-    LAUNCHER_PATH_KEY: 'NIKKE 启动器文件路径 \n例如：D:/NIKKE/Launcher/nikke_launcher.exe',
-    TRIGGER_INTERVAL_KEY: '后台触发任务每轮检测之间的额外延时(毫秒)。调大可降低系统资源占用，但会让后台响应变慢。',
+    LAUNCHER_PATH_KEY: '可选择启动器或其快捷方式，也可以手动打开游戏。',
+    'Auto Start Game When App Starts': '游戏已打开时直接尝试连接。',
+    'Minimize Window to System Tray when Closing': '关闭主窗口后继续在后台运行。',
+    'Exit App when Game Exits': '检测到游戏退出后关闭 ok-nikke。',
+    AUTO_DAILY_KEY: '连接游戏后按“日常设置”自动执行一次。手动启动其他任务时不触发。',
+    TRIGGER_INTERVAL_KEY: '单位为毫秒。当前没有注册后台触发任务。',
+    'Use DirectML': '当前 OCR 使用 CPU，此选项不会切换 OCR 后端。',
 }
 
 
-def _launcher_path_first(conf_dict):
-    # 让启动器路径选项排在基础设置最上面
-    new = {}
-    if LAUNCHER_PATH_KEY in conf_dict:
-        new[LAUNCHER_PATH_KEY] = conf_dict[LAUNCHER_PATH_KEY]
-    for key, value in conf_dict.items():
-        if key != LAUNCHER_PATH_KEY:
-            new[key] = value
-    return new
+def _order_start_options(conf_dict):
+    keys = (LAUNCHER_PATH_KEY, 'Auto Start Game When App Starts', AUTO_DAILY_KEY)
+    return {key: conf_dict[key] for key in keys if key in conf_dict} | conf_dict
 
 
 def _get_desktop_path():
-    # 获取当前用户的桌面目录(CSIDL_DESKTOPDIRECTORY = 0x10)
     try:
         import ctypes
         buf = ctypes.create_unicode_buffer(260)
@@ -66,7 +60,6 @@ def _get_desktop_path():
 
 
 def _patch_file_selector_initial_directory():
-    # 让启动器路径选择框默认打开到桌面目录，方便直接看到桌面快捷方式
     from ok.ui.qt.tasks.LabelAndFileSelector import LabelAndFileSelector
 
     original = LabelAndFileSelector._initial_directory
@@ -89,34 +82,27 @@ def _is_debug_build():
 
 
 def _patch_create_basic_options():
-    # 把启动器相关选项注入 create_basic_options 返回的默认配置中。
-    # 这样 Config 从磁盘加载时会把这些键当作已知默认项，已保存的启动器路径
-    # 才不会被 Config.verify_config 当作未知键丢弃。
     original = _global_config_module.create_basic_options
 
     def _create_basic_options(enable_blur=False):
         options = original(enable_blur=enable_blur)
-        # 调高后台触发任务轮询间隔的默认值，避免过快地空转占用系统资源
         options.default_config[TRIGGER_INTERVAL_KEY] = TRIGGER_INTERVAL_MS
-        # 隐藏与本项目无关的设置项：用框架 config_type 的 hidden 参数跳过渲染，保留配置键与默认值
-        if options.config_type is None:
-            options.config_type = {}
-        for key in _BASIC_OPTIONS_HIDDEN_KEYS:
-            options.config_type.setdefault(key, {})['hidden'] = True
+        options.config_type = dict(options.config_type or {})
+        hidden = list(_BASIC_OPTIONS_HIDDEN_KEYS)
         if not _is_debug_build():
-            options.config_type.setdefault(MCP_SERVER_KEY, {})['hidden'] = True
+            hidden.extend((MCP_SERVER_KEY, 'Use DirectML', TRIGGER_INTERVAL_KEY))
+        for key in hidden:
+            options.config_type[key] = {**options.config_type.get(key, {}), 'hidden': True}
         for key, value in _basic_options_extra_default.items():
             options.default_config.setdefault(key, value)
         options.config_description.update(_basic_options_extra_description)
         options.config_type.update(_basic_options_extra_type)
-        options.default_config = _launcher_path_first(options.default_config)
+        options.default_config = _order_start_options(options.default_config)
         return options
 
     _global_config_module.create_basic_options = _create_basic_options
 
 
 def apply():
-    # 通过包装 create_basic_options 注入自定义基础设置项（在 Config 加载磁盘配置之前生效）
     _patch_create_basic_options()
-    # 启动器路径选择框默认打开桌面目录
     _patch_file_selector_initial_directory()

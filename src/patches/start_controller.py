@@ -1,5 +1,7 @@
 import os
+import threading
 import time
+from dataclasses import dataclass
 
 import cv2
 import ok.ui.qt.StartController as start_controller_module
@@ -11,20 +13,28 @@ from ok.ui.qt.Communicate import communicate
 from ok.util.process import execute, is_admin
 from ok.util.window import find_hwnd, get_window_bounds, resize_window, show_title_bar
 
-from src.patches.basic_options import LAUNCHER_PATH_KEY
+from src.patches.basic_options import AUTO_DAILY_KEY, LAUNCHER_PATH_KEY
+from src.ui.i18n import tr
 
 logger = Logger.get_logger(__name__)
 
-# 启动器启动按钮的 OCR 关键字与搜索区域
 LAUNCHER_BUTTON_TEXT = '启动'
 LAUNCHER_BUTTON_REGION = (0.05, 0.83, 0.30, 0.93)
 
-# 游戏窗口最小尺寸(客户端区域)，低于此尺寸会自动调整为该尺寸，保证后续识别正常
 MIN_GAME_WINDOW_SIZE = (1600, 900)
 
 
+class _ConnectionCancelled(Exception):
+    pass
+
+
+@dataclass(slots=True)
+class _Connection:
+    auto_daily: bool
+    launcher_hwnd: int = 0
+
+
 class _CaptureContext:
-    # capture_by_bitblt 需要的上下文对象，用于复用 DC 与位图
     def __init__(self):
         self.last_hwnd = 0
         self.last_width = 0
@@ -39,70 +49,155 @@ class NikkeStartController(start_controller_module.StartController):
     LAUNCHER_START_TIMEOUT = 60
     LAUNCHER_BUTTON_SEARCH_TIMEOUT = 60
     LAUNCHER_POLL_INTERVAL = 1.0
-    # 启动按钮点击的最大次数（首次 + 兜底重试）与每次点击后的生效观察时间：
-    # 启动器刚显示时按钮可能还在移位，OCR 取到的坐标会在点击前失效导致点空，
-    # 观察期内按钮仍能被识别就重新定位再点。3 次 × 5 秒远小于 60 秒总超时。
     LAUNCHER_CLICK_MAX_ATTEMPTS = 3
     LAUNCHER_CLICK_VERIFY_TIMEOUT = 5
-    # 加载完成判定：窗口出现后最短等 1 秒，尺寸连续 1 秒内变化不超过容差即视为稳定。
-    # 要求"完全不变"会把边框阴影/DPI 缩放的 1-2px 抖动误判为不稳定，导致 OCR 迟迟不开始；
-    # 因此放宽为容差判定并缩短等待，OCR 循环本身有 60s 超时兜底，早点开始无风险。
     LAUNCHER_SETTLE_SECONDS = 1
     LAUNCHER_STABLE_SECONDS = 1
-    LAUNCHER_SIZE_TOLERANCE = 10  # 窗口尺寸稳定判定容差（像素）。
+    LAUNCHER_SIZE_TOLERANCE = 10
+    _connecting: _Connection | None = None
+    _pending_connection: _Connection | None = None
+    _last_game = None
+    _cancel_event: threading.Event | None = None
+    stage_text = "正在连接游戏"
+
+    def cancel_connection(self):
+        if event := self._cancel_event:
+            event.set()
+            self.stage_text = "正在取消连接"
+
+    def _check_cancelled(self):
+        if self._cancel_event and self._cancel_event.is_set():
+            raise _ConnectionCancelled
+
+    @staticmethod
+    def _has_task(executor):
+        return executor.current_task is not None or any(task.enabled for task in executor.onetime_tasks)
+
+    def _do_start(self, task=None, exit_after=False):
+        executor = og.executor
+        if (task is not None and not isinstance(task, int) and task is not executor.current_task
+                and executor.paused and executor.exclusive_owner is None and self._has_task(executor)):
+            if exit_after:
+                task.exit_after_task = True
+            self._mark_task_enabled(task)
+            return True
+        if task is None and self.start_exe and executor.exclusive_owner is None:
+            if not executor.paused:
+                return True
+            if not self._has_task(executor):
+                task = self._auto_daily_task()
+                self._connecting = _Connection(auto_daily=task is not None)
+
+        started = False
+        self.stage_text = "正在检测游戏窗口"
+        self._cancel_event = threading.Event()
+        try:
+            started = super()._do_start(task, exit_after)
+            if started:
+                self._last_game = self._current_game()
+            return started
+        finally:
+            self._cancel_event = None
+            if not started:
+                self._pending_connection = None
+            self._connecting = None
+
+    def _auto_daily_task(self):
+        if not og.executor.basic_options.get(AUTO_DAILY_KEY, False):
+            return None
+        game = self._current_game()
+        if game is not None and game == self._last_game:
+            return None
+        from src.tasks.DailyTask import DailyTask
+        return og.executor.get_task_by_class(DailyTask)
+
+    @staticmethod
+    def _current_game():
+        window = getattr(og.device_manager, 'hwnd_window', None)
+        game = getattr(window, '_nikke_game', None)
+        return getattr(game, 'process', None) or game
+
+    @property
+    def _connect_only(self):
+        return self._connecting is not None and not self._connecting.auto_daily
 
     def start_device(self, initial_refresh_done=False):
+        try:
+            self._check_cancelled()
+            return self._connect_device(initial_refresh_done)
+        except _ConnectionCancelled:
+            communicate.starting_emulator.emit(True, None, 0)
+            return False
+
+    def _connect_device(self, initial_refresh_done):
         device = og.device_manager.get_preferred_device()
         logger.info(f'start_device: {device}')
-        # 先做管理员判断（PC 版需要管理员权限）
         if device and not device['connected'] and device['device'] == 'windows' and not is_admin():
             communicate.starting_emulator.emit(True,
-                                               'PC版本需要管理员权限，请以管理员身份重新启动本程序!', 0)
+                                               tr('PC版本需要管理员权限，请以管理员身份重新启动本程序!'), 0)
             communicate.restart_admin.emit()
             return False
         if device and not device['connected']:
             if device['device'] != 'windows':
                 return super().start_device(initial_refresh_done=initial_refresh_done)
             if self._game_process_running():
-                # 游戏主进程已存在，直接等待游戏就绪，不再启动启动器
                 logger.info('game main process already running, skip launcher')
             else:
                 launcher_path = self._get_launcher_path()
                 if not launcher_path:
                     communicate.starting_emulator.emit(True,
-                                                       '未配置启动器路径，请在设置->基础设置中选择启动器，或手动启动游戏!', 0)
+                                                       tr('未配置启动器路径，可在设置的「启动与连接」中选择，或手动打开游戏。'), 0)
                     return False
                 if not self._start_device_via_launcher(device, launcher_path):
                     return False
+        self.stage_text = "正在等待游戏窗口就绪"
+        self._check_cancelled()
         if not self._wait_until_device_ready(refresh_first=not initial_refresh_done):
             return False
-        self._ensure_min_game_window_size()
-        self._bring_game_window_to_front()  # 依赖前台的交互方式下先置前，再交给 executor 跑任务。
+        self._check_cancelled()
+        self.stage_text = "正在连接游戏"
+        if not self._connect_only:
+            self._ensure_min_game_window_size()
+            self._check_cancelled()
+            self._bring_game_window_to_front()
+        self._check_cancelled()
+        self._cancel_event = None
+        if self._connecting is not None:
+            # executor_paused(False) 会排队到 Qt 主线程，可能晚于 _do_start 返回。
+            self._pending_connection = self._connecting
         communicate.starting_emulator.emit(True, None, 0)
         return True
 
     def check_resolution(self):
-        # 窗口尺寸由 _ensure_min_game_window_size 在挂载后显式调整，
-        # 启动等待阶段不在这里做硬性分辨率检查，避免自动缩放与最小尺寸调整逻辑冲突
         return None
 
     def check_device_error(self):
-        # check_device_error 是框架 _wait_until_device_ready 每轮唯一的闸门，这里先还原最小化的游戏窗口：
-        # 最小化窗口的客户区是 0x0，会被框架 find_hwnd 的尺寸过滤掉（实测 find_hwnd 返回 0），
-        # 设备因此判定为未连接，start_device 走"游戏主进程已在运行"分支跳过启动器，
-        # 之后每轮都返回"未连接"；而唯一会 SW_RESTORE 的 _bring_game_window_to_front 排在等待之后，
-        # 永远走不到，启动流程只能在遮罩对话框后面空转到 start_timeout。先还原再交给框架判断即可连通。
+        self._check_cancelled()
+        # 最小化时客户区为零，须在框架 find_hwnd 按尺寸过滤前还原窗口。
         self._restore_game_window()
+        if self._connect_only:
+            window = getattr(og.device_manager.capture_method, 'hwnd_window', None)
+            if window and window.hwnd and not window.pos_valid:
+                self._center_without_activation(window)
+                if not window.pos_valid:
+                    return self.tr("Window is minimized or out of screen, and don't use full-screen exclusive mode!")
         return super().check_device_error()
 
-    def _restore_game_window(self):
-        """还原最小化的游戏窗口（截图/识别的前提），返回本轮是否做了还原。
+    @staticmethod
+    def _center_without_activation(window):
+        width, height = window.window_width, window.window_height
+        if width <= 0 or height <= 0 or not window.monitors_bounds:
+            return
+        left, top, right, bottom = window.monitors_bounds[0]
+        flags = win32con.SWP_NOSIZE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE
+        try:
+            win32gui.SetWindowPos(window.hwnd, 0, (left + right - width) // 2, (top + bottom - height) // 2,
+                                  0, 0, flags)
+            window.do_update_window_size()
+        except win32gui.error as e:
+            logger.warning(f'center game window failed: {e}')
 
-        最小化窗口的客户区是 0x0：既会被框架 find_hwnd 的尺寸过滤掉（设备判定为未连接，
-        start_device 于是走"游戏主进程已在运行"分支跳过启动器），pos_valid 也恒为 False。
-        还原后重跑一次 do_refresh：最小化期间 WGC 取不到帧会降级成 BitBlt（拿不到 D3D 画面），
-        要让 use_windows_capture 按已还原的窗口重新选一次截图方式。
-        """
+    def _restore_game_window(self):
         try:
             device = og.device_manager.get_preferred_device()
             if not device or device.get('device') != 'windows':
@@ -110,14 +205,13 @@ class NikkeStartController(start_controller_module.StartController):
             hwnd = self._game_window_hwnd()
             if not hwnd or not win32gui.IsIconic(hwnd):
                 return False
-            from src.patches.runtime import interaction_requires_foreground  # 延迟导入，按当前交互方式选命令。
-            # 依赖前台的交互方式直接激活（后续 _bring_game_window_to_front 本就要把游戏置前）；
-            # 可后台点击的方式用 SW_SHOWNOACTIVATE 还原，不抢用户焦点、保留后台运行能力。
-            command = win32con.SW_RESTORE if interaction_requires_foreground() else win32con.SW_SHOWNOACTIVATE
+            from src.patches.runtime import interaction_requires_foreground
+            activate = not self._connect_only and interaction_requires_foreground()
+            command = win32con.SW_RESTORE if activate else win32con.SW_SHOWNOACTIVATE
             win32gui.ShowWindow(hwnd, command)
             hwnd_window = getattr(og.device_manager, 'hwnd_window', None)
             if hwnd_window is not None:
-                hwnd_window.do_update_window_size()  # 立刻刷新 pos_valid，本轮检查就能通过。
+                hwnd_window.do_update_window_size()
             logger.info(f'restored minimized game window {hwnd} with command {command}')
             og.device_manager.do_refresh(True)
             return True
@@ -126,11 +220,6 @@ class NikkeStartController(start_controller_module.StartController):
             return False
 
     def _game_window_hwnd(self):
-        """游戏窗口句柄：先用 HwndWindow 跟踪到的句柄，取不到时按进程名在可见顶层窗口里找最大的那个。
-
-        最小化窗口的客户区是 0x0，会被框架 find_hwnd 的尺寸过滤掉，所以 HwndWindow.hwnd 可能一直是 0
-        （应用启动时游戏就已经最小化的情况）；后一条兜底路径用 find_all_visible_windows（不过滤尺寸）。
-        """
         hwnd_window = getattr(og.device_manager, 'hwnd_window', None)
         hwnd = getattr(hwnd_window, 'hwnd', 0) if hwnd_window is not None else 0
         if hwnd and win32gui.IsWindow(hwnd):
@@ -150,7 +239,6 @@ class NikkeStartController(start_controller_module.StartController):
         return best_hwnd
 
     def _ensure_min_game_window_size(self):
-        # 检测游戏主进程窗口尺寸，若小于 1600x900(客户端区域) 则自动调整为 1600x900
         try:
             capture_method = getattr(og.device_manager, 'capture_method', None)
             hwnd_window = getattr(capture_method, 'hwnd_window', None)
@@ -174,35 +262,32 @@ class NikkeStartController(start_controller_module.StartController):
             logger.error('ensure min game window size error', e)
 
     def _bring_game_window_to_front(self):
-        # 启动任务前把游戏窗口切到前台，仅对依赖前台的交互方式生效（Pynput/PyDirect/ForegroundPostMessage）：
-        # 这类方式下窗口在后台时点击会被静默跳过，executor 的 can_capture 也取不到帧，任务会空转到超时；
-        # Genshin/PostMessage 走窗口消息、后台可点击，置前会抵消其后台运行能力，直接跳过。
-        # 只用框架 HwndWindow.bring_to_front（ShowWindow/BringWindowToTop/SetForegroundWindow），
-        # 不用 AttachThreadInput：它把本线程与游戏线程的输入队列绑定，与 GUI 焦点争夺叠加会死锁。
-        from src.patches.runtime import interaction_requires_foreground  # 延迟导入，按当前交互方式判断。
-        if not interaction_requires_foreground():  # 可后台点击的交互方式不需要抢前台。
+        from src.patches.runtime import interaction_requires_foreground
+        if not interaction_requires_foreground():
             logger.info('interaction supports background click, skip bring game window to front')
             return False
         try:
-            hwnd_window = getattr(og.device_manager, 'hwnd_window', None)  # 游戏窗口对象。
-            if hwnd_window is None or not getattr(hwnd_window, 'hwnd', 0):  # 窗口未挂载则跳过。
+            hwnd_window = getattr(og.device_manager, 'hwnd_window', None)
+            if hwnd_window is None or not getattr(hwnd_window, 'hwnd', 0):
                 logger.warning('game window not attached, skip bring to front')
                 return False
-            if not hwnd_window.bring_to_front():  # ok 方案失败（如句柄已失效）。
+            if not hwnd_window.bring_to_front():
                 logger.warning('hwnd_window.bring_to_front returned False')
                 return False
             return True
-        except Exception as e:  # 置前失败不影响启动流程，运行期由焦点守卫兜住。
+        except Exception as e:
             logger.warning(f'bring game window to front failed: {e}')
             return False
 
     def _start_device_via_launcher(self, device, launcher_path):
+        self.stage_text = "正在打开启动器"
         exe = self._resolve_launcher_exe(launcher_path)
         if not exe:
-            communicate.starting_emulator.emit(True, '启动器路径无效，请在设置->基础设置中重新选择!', 0)
+            communicate.starting_emulator.emit(True, tr('启动器路径无效，可在设置的「启动与连接」中重新选择。'), 0)
             return False
+        self._check_cancelled()
         if not execute(exe, start_method=self.start_method):
-            communicate.starting_emulator.emit(True, '启动器启动失败，请手动启动游戏!', 0)
+            communicate.starting_emulator.emit(True, tr('启动器启动失败，请手动启动游戏!'), 0)
             return False
         if not self._click_launcher_button(os.path.basename(exe)):
             return False
@@ -255,7 +340,6 @@ class NikkeStartController(start_controller_module.StartController):
             return False
 
     def _game_process_running(self):
-        # 判断游戏主进程是否已存在（即使窗口未显示也算运行中）
         exe_names = [n.lower() for n in self._game_exe_names()]
         try:
             import psutil
@@ -272,12 +356,13 @@ class NikkeStartController(start_controller_module.StartController):
         return False
 
     def _wait_until_launcher_window(self, exe_name):
-        # 配置的启动器本身可能就是游戏本体(或其快捷方式指向游戏)，直接跳过启动器交互
+        self.stage_text = "正在等待启动器窗口"
         if exe_name.lower() in [n.lower() for n in self._game_exe_names()]:
             logger.info(f'launcher exe {exe_name} is a game exe, skip launcher interaction')
             return 0
         deadline = time.monotonic() + self.LAUNCHER_START_TIMEOUT
         while not self.exit_event.is_set():
+            self._check_cancelled()
             if self._game_window_found():
                 return 0
             try:
@@ -297,16 +382,16 @@ class NikkeStartController(start_controller_module.StartController):
 
     @staticmethod
     def _size_diff(a, b):
-        """窗口尺寸 (w, h) 两个元组的最大差值，用于容差稳定判定。"""
         return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
     def _wait_until_launcher_stable(self, launcher_hwnd):
-        # 等待启动器加载完成：窗口尺寸稳定一段时间，且至少经过最小等待时间，期间持续置于前台
+        self.stage_text = "正在等待启动器加载"
         deadline = time.monotonic() + self.LAUNCHER_START_TIMEOUT
         first_seen = time.monotonic()
         stable_size = None
         stable_since = None
         while not self.exit_event.is_set():
+            self._check_cancelled()
             if not win32gui.IsWindow(launcher_hwnd):
                 logger.error('launcher window disappeared while waiting to stabilize')
                 return False
@@ -318,11 +403,9 @@ class NikkeStartController(start_controller_module.StartController):
                 stable_size = None
                 stable_since = None
             elif stable_size is None or self._size_diff(size, stable_size) > self.LAUNCHER_SIZE_TOLERANCE:
-                # 尺寸变化超过容差（含从异常值到正常值的跳变）才算"不稳定"并重新计时，
-                # 允许加载动画/边框的微小抖动，避免 OCR 迟迟不开始。
                 stable_size = size
                 stable_since = now
-            elif stable_since is not None and now - stable_since >= self.LAUNCHER_STABLE_SECONDS and now - first_seen >= self.LAUNCHER_SETTLE_SECONDS:  # stable_since 与 stable_size 同生共死，这里显式判空只为让类型收窄。
+            elif stable_since is not None and now - stable_since >= self.LAUNCHER_STABLE_SECONDS and now - first_seen >= self.LAUNCHER_SETTLE_SECONDS:
                 logger.info(f'launcher window stable {size[0]}x{size[1]}, start ocr')
                 return True
             if now > deadline:
@@ -337,65 +420,59 @@ class NikkeStartController(start_controller_module.StartController):
         if launcher_hwnd == 0:
             return True
         if launcher_hwnd is None:
-            communicate.starting_emulator.emit(True, '启动器窗口未找到，请手动启动游戏!', 0)
+            communicate.starting_emulator.emit(True, tr('启动器窗口未找到，请手动启动游戏!'), 0)
             return False
-        # 先等待启动器加载完成并置于前台，再进行特定区域 OCR
         if not self._wait_until_launcher_stable(launcher_hwnd):
-            communicate.starting_emulator.emit(True, '启动器界面未加载完成，请手动启动游戏!', 0)
+            communicate.starting_emulator.emit(True, tr('启动器界面未加载完成，请手动启动游戏!'), 0)
             return False
         button_text = self._launcher_button_text()
         region = self._launcher_button_region()
         context = _CaptureContext()
         deadline = time.monotonic() + self.LAUNCHER_BUTTON_SEARCH_TIMEOUT
-        missing_count = 0  # 连续找不到窗口的轮数，用于降频日志，避免刷屏。
-        click_count = 0  # 已点击启动按钮的次数，达到上限后只等游戏窗口出现，不再点。
+        missing_count = 0
+        click_count = 0
         try:
             while not self.exit_event.is_set():
+                self._check_cancelled()
+                self.stage_text = "正在识别启动按钮"
                 if self._game_window_found():
                     return True
                 if not win32gui.IsWindow(launcher_hwnd):
-                    # 启动器窗口句柄失效（可能已点启动、被关闭，或最小化/切换导致窗口重建），
-                    # 按 exe 名重新查找启动器窗口，找到了就继续置前 + OCR。
                     _, new_hwnd, _, _, _, _, _, _ = find_hwnd(None, [exe_name], 1, 1)
                     if new_hwnd and new_hwnd > 0 and new_hwnd != launcher_hwnd:
                         logger.info(f'launcher window reacquired hwnd={new_hwnd}')
                         launcher_hwnd = new_hwnd
                     else:
                         missing_count += 1
-                        if missing_count % 5 == 1:  # 约每 5 秒提示一次，避免刷屏。
+                        if missing_count % 5 == 1:
                             logger.info('launcher window not found, waiting for game window')
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
-                            communicate.starting_emulator.emit(True, '启动器已关闭但游戏未启动，请手动启动游戏!', 0)
+                            communicate.starting_emulator.emit(True, tr('启动器已关闭但游戏未启动，请手动启动游戏!'), 0)
                             return False
                         communicate.starting_emulator.emit(False, None, int(remaining))
                         time.sleep(self.LAUNCHER_POLL_INTERVAL)
                         continue
                 missing_count = 0
-                # 强制启动器窗口置于前台（恢复最小化 + 置顶），保证 OCR 能识别到启动按钮。
                 self._bring_window_forward(launcher_hwnd)
                 if click_count < self.LAUNCHER_CLICK_MAX_ATTEMPTS:
                     center = self._capture_and_find_button(context, launcher_hwnd, button_text, region)
+                    self._check_cancelled()
                     if center is not None:
                         click_count += 1
                         if not self._click_screen_point(launcher_hwnd, *center):
-                            return False  # 模拟点击本身失败，_click_screen_point 已经提示过。
+                            return False
                         if self._launcher_click_effective(launcher_hwnd, context, button_text, region):
                             return True
-                        # 这一轮点击没生效（首次识别时按钮还在移位，坐标已失效），
-                        # 重新 OCR 定位后再点一次，直到用满次数上限。
                         logger.info(
                             f'launcher start button click #{click_count} not effective, re-locate and retry')
                         continue
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    # emit(True, msg, 0) 会被 MainWindow.starting_emulator 处理：
-                    # 切回启动页 + alert_error(msg, tray=True) 弹通知（含托盘），同时 return False 中断启动流程，
-                    # 使 _do_start 不会调用 og.executor.start()，任务不会被执行。
                     if click_count:
-                        communicate.starting_emulator.emit(True, '已多次点击启动按钮但游戏未启动，请手动启动游戏!', 0)
+                        communicate.starting_emulator.emit(True, tr('已多次点击启动按钮但游戏未启动，请手动启动游戏!'), 0)
                     else:
-                        communicate.starting_emulator.emit(True, '启动按钮未找到，请检查是否已经登录以及网络环境', 0)
+                        communicate.starting_emulator.emit(True, tr('启动按钮未找到，请检查是否已经登录以及网络环境'), 0)
                     return False
                 communicate.starting_emulator.emit(False, None, int(remaining))
                 time.sleep(self.LAUNCHER_POLL_INTERVAL)
@@ -404,24 +481,23 @@ class NikkeStartController(start_controller_module.StartController):
         return False
 
     def _launcher_click_effective(self, launcher_hwnd, context, button_text, region):
-        # 点击启动按钮后观察这一轮点击是否生效：
-        # 游戏窗口出现、游戏进程已拉起、启动器窗口已退出、启动按钮不再被识别，四种情况任一成立都算生效；
-        # 观察超时后启动按钮仍能被识别，说明点击落在按钮移位前的旧坐标上，判定为未生效。
+        self.stage_text = "正在等待游戏启动"
         deadline = time.monotonic() + self.LAUNCHER_CLICK_VERIFY_TIMEOUT
         while not self.exit_event.is_set():
+            self._check_cancelled()
             if self._game_window_found() or self._game_process_running():
                 return True
             if not win32gui.IsWindow(launcher_hwnd):
-                return True  # 启动器已退出，视为点击生效，后续由外层继续等游戏窗口。
+                return True
             if self._capture_and_find_button(context, launcher_hwnd, button_text, region) is None:
-                return True  # 启动按钮已消失（文字变化或界面已切换），视为点击生效。
+                return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(self.LAUNCHER_POLL_INTERVAL)
         return True
 
     def _capture_and_find_button(self, context, launcher_hwnd, button_text, region):
-        if not win32gui.IsWindow(launcher_hwnd):  # 句柄已失效直接返回，避免后续调用报 1400。
+        if not win32gui.IsWindow(launcher_hwnd):
             return None
         try:
             _, _, _, _, client_w, client_h, _ = get_window_bounds(launcher_hwnd)
@@ -484,7 +560,6 @@ class NikkeStartController(start_controller_module.StartController):
 
     def _ocr_frame(self, frame):
         try:
-            # onnxocr 需要 3 通道 BGR，而 capture_by_bitblt 返回的是 4 通道 BGRA
             if frame is not None and frame.ndim == 3 and frame.shape[2] == 4:
                 frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
             return og.executor.ocr_lib('default').ocr(frame)
@@ -494,12 +569,12 @@ class NikkeStartController(start_controller_module.StartController):
 
     def _bring_window_forward(self, hwnd):
         try:
-            if not win32gui.IsWindow(hwnd):  # 句柄已失效则不再操作，避免 1400 无效句柄。
+            if not win32gui.IsWindow(hwnd):
                 return
-            if win32gui.IsIconic(hwnd):  # 最小化则先恢复。
+            if self._connecting is not None:
+                self._connecting.launcher_hwnd = hwnd
+            if win32gui.IsIconic(hwnd):
                 win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            # SetForegroundWindow 受 Windows 前台锁限制可能失败，组合置前更稳：
-            # 显示窗口 -> 置顶 -> 设前台，三者配合覆盖被遮挡/后台的情况。
             win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
             win32gui.BringWindowToTop(hwnd)
             win32gui.SetForegroundWindow(hwnd)
@@ -507,22 +582,101 @@ class NikkeStartController(start_controller_module.StartController):
             logger.warning(f'bring launcher window forward failed: {e}')
 
     def _click_screen_point(self, launcher_hwnd, screen_x, screen_y):
+        self._check_cancelled()
         self._bring_window_forward(launcher_hwnd)
         time.sleep(0.15)
+        self._check_cancelled()
         try:
             from pynput import mouse as pynput_mouse
             controller = pynput_mouse.Controller()
             controller.position = (int(screen_x), int(screen_y))
             time.sleep(0.05)
+            self._check_cancelled()
             controller.click(pynput_mouse.Button.left)
             logger.info(f'launcher start button clicked at {int(screen_x)},{int(screen_y)}')
             return True
+        except _ConnectionCancelled:
+            raise
         except Exception as e:
             logger.error('click launcher start button error', e)
-            communicate.starting_emulator.emit(True, f'模拟点击启动器失败: {e}', 0)
+            communicate.starting_emulator.emit(True, tr('模拟点击启动器失败: {error}', error=e), 0)
             return False
 
 
+def _patch_connection_notice():
+    from ok.ui.qt.MainWindow import MainWindow
+
+    original = MainWindow.executor_paused
+
+    def executor_paused(self, paused):
+        controller = self.app.start_controller
+        connection = getattr(controller, '_pending_connection', None)
+        if paused or connection is None:
+            if self.executor.current_task is None:
+                original(self, paused)
+            return
+        controller._pending_connection = None
+        if self.executor.paused or not self.executor.connected():
+            return
+        self.show_notification(tr('游戏已连接'), tray=True, show_tab='onetime')
+        if connection.auto_daily or controller._has_task(self.executor) or self.isMinimized():
+            return
+        window = self.executor.device_manager.hwnd_window
+        try:
+            foreground = win32gui.GetForegroundWindow()
+            if window and foreground and foreground in (window.hwnd, window.top_hwnd, connection.launcher_hwnd):
+                self.bring_to_front()
+        except win32gui.error as e:
+            logger.warning(f'get foreground window failed: {e}')
+
+    MainWindow.executor_paused = executor_paused
+
+
+def _patch_connection_dialog():
+    import ok.ui.qt.MainWindow as window_module
+    from ok.ui.qt.common.design_system import DesignToken
+    from ok.ui.qt.widget.StartLoadingDialog import StartLoadingDialog
+    from PySide6.QtCore import Qt
+    from qfluentwidgets import PushButton
+
+    class ConnectionDialog(StartLoadingDialog):
+        def __init__(self, seconds_left, parent):
+            super().__init__(seconds_left, parent)
+            self.cancel_button = PushButton(tr("取消连接"))
+            self.cancel_button.clicked.connect(self.cancel_connection)
+            layout = self.widget.layout()
+            if layout is not None:
+                extra_gap = max(0, DesignToken.SECTION_SPACING - layout.spacing())
+                layout.insertSpacing(layout.count() - 1, extra_gap)
+                layout.insertWidget(layout.count() - 1, self.cancel_button)
+
+        def cancel_connection(self):
+            og.app.start_controller.cancel_connection()
+            self.cancel_button.setEnabled(False)
+            self.set_seconds_left(self.seconds_left)
+
+        def set_seconds_left(self, seconds_left):
+            self.seconds_left = seconds_left
+            stage = og.app.start_controller.stage_text
+            suffix = "   ·   " + tr("{count} 秒", count=seconds_left) if seconds_left > 0 else ""
+            self.loading_label.setText(tr(stage) + suffix)
+
+        def restart_countdown(self, seconds_left):
+            super().restart_countdown(seconds_left)
+            if hasattr(self, "cancel_button"):
+                event = og.app.start_controller._cancel_event
+                self.cancel_button.setEnabled(event is not None and not event.is_set())
+
+        def keyPressEvent(self, event):
+            if event.key() == Qt.Key_Escape:
+                self.cancel_connection()
+            else:
+                super().keyPressEvent(event)
+
+    window_module.StartLoadingDialog = ConnectionDialog
+
+
 def apply():
-    # App.__init__ 中 `from ok.ui.qt.StartController import StartController` 会取到子类
     start_controller_module.StartController = NikkeStartController
+    _patch_connection_notice()
+    _patch_connection_dialog()
