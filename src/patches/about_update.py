@@ -223,6 +223,8 @@ def _patch_about_projects():
         original_init(self, config, pyappify_module, exit_event)
         projects = _prune_project_cards(self)
         if "version_card" in vars(self):
+            if update_config.is_development_build(config.get('version')):
+                self.version_card.contentLabel.setText(tr('开发版本'))
             _add_changelog(self, config.get('version'))
             _responsive_about(self, projects)
 

@@ -963,6 +963,36 @@ class TestGuiWorkbench(unittest.TestCase):
             self.assertEqual(1, sum(previous in line and "v1.0.0" in line for line in labels))
             self.assertEqual(1, labels.count("更新日志"))
 
+    def test_dev_build_previews_versions_without_offering_update(self):
+        tab = self.create_about("dev")
+        self.show(tab)
+        card = tab.update_card
+        assert card is not None
+        self.assertEqual("开发版本", tab.version_card.contentLabel.text())
+        self.assertIn("便携包", card.current_label.text())
+        badge = Mock()
+        card.update_available_changed.connect(badge)
+        with (patch("src.ui.UpdateCard.communicate") as events,
+              patch("src.ui.UpdateCard.MessageBox") as confirm,
+              patch.object(update_config, "start_update") as start):
+            card._apply_tags((["v1.0.0", "v0.9.0"], ""))
+            badge.assert_called_once_with(False)
+            events.notification.emit.assert_not_called()
+            self.assertTrue(card.check_button.isEnabled())
+            self.assertTrue(card.release_button.isVisible())
+            self.assertTrue(card.version_combo.isVisible())
+            self.assertFalse(card.update_button.isEnabled())
+            self.assertNotIn("发现新版本", card.status_label.text())
+            card.version_combo.setCurrentIndex(1)
+            self.state.changed.emit()
+            self.assertIn("历史说明", tab.changelog.target_notes.text())
+            self.assertFalse(card.update_button.isEnabled())
+            self.assertTrue(card.notes_label.isHidden())
+            card.update_to_selected_version()
+            confirm.assert_not_called()
+            start.assert_not_called()
+        self.saved.assert_not_called()
+
     def test_about_offline_target_selection_keeps_current_notes(self):
         tab = self.create_about()
         self.show(tab, 550, 402)

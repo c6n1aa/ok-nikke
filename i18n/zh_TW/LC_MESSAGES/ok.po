@@ -491,6 +491,9 @@ msgid "已选 {count} 项    {names}"
 msgstr "已選 {count} 項    {names}"
 
 # GUI · ReleaseNotes
+msgid "开发版本"
+msgstr "開發版本"
+
 msgid "最近发布 {version}"
 msgstr "最近發布 {version}"
 

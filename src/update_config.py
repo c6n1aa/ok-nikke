@@ -78,6 +78,10 @@ def package_root() -> str:
     return os.getcwd()
 
 
+def is_development_build(version: str | None) -> bool:
+    return not version or version == 'dev' or (Path(package_root()) / '.venv').is_dir()
+
+
 def config_path(root: str | None = None) -> str:
     return os.path.join(root or package_root(), UPDATE_CONFIG_REL)
 

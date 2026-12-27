@@ -21,6 +21,14 @@ from src.patches import about_update  # noqa: E402
 
 
 class TestUpdateConfigIO(unittest.TestCase):
+    def test_source_checkout_with_version_file_stays_in_development_mode(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(update_config, 'package_root', return_value=folder):
+            self.assertTrue(update_config.is_development_build('dev'))
+            self.assertFalse(update_config.is_development_build('v1.2.3'))
+            self.assertFalse(update_config.is_development_build('v1.2.3-beta.1'))
+            Path(folder, '.venv').mkdir()
+            self.assertTrue(update_config.is_development_build('v1.2.3'))
+
     def test_missing_config_uses_defaults(self):
         with tempfile.TemporaryDirectory() as folder:
             config = update_config.load(folder)
@@ -165,6 +173,7 @@ class TestUpdateSourceChanges(unittest.TestCase):
         self.card.update_button = MagicMock()
         self.card.update_available_changed = MagicMock()
         self.card.current_version = 'v1.0.0'
+        self.card.development = False
         for name in ('_channel_changed', '_pip_changed', '_save_option', '_clear_versions', '_apply_tags'):
             setattr(self.card, name, getattr(NikkeUpdateCard, name).__get__(self.card))
 
@@ -453,7 +462,8 @@ class TestStartUpdate(unittest.TestCase):
         from src.ui import UpdateCard
 
         card = MagicMock()
-        card.current_version = 'dev'
+        card.current_version = 'v0.9.0'
+        card.development = False
         card._busy = False
         card._tasks_active.return_value = False
         card.version_combo.currentIndex.return_value = 0
@@ -479,7 +489,7 @@ class TestStartUpdate(unittest.TestCase):
         from src.ui import UpdateCard
 
         for activity in ([True], [False, True]):
-            card = MagicMock(current_version='dev', _busy=False)
+            card = MagicMock(current_version='v0.9.0', development=False, _busy=False)
             card.version_combo.currentIndex.return_value = 0
             card.version_combo.currentText.return_value = 'v1.0.0'
             card._tasks_active.side_effect = activity

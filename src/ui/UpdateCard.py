@@ -62,6 +62,7 @@ class NikkeUpdateCard(QWidget):
                  download_url=None):
         super().__init__(parent)
         self.current_version = str(current_version or '')
+        self.development = update_config.is_development_build(self.current_version)
         self.exit_event = exit_event
         self.download_url = download_url
         self.tags = []
@@ -100,7 +101,10 @@ class NikkeUpdateCard(QWidget):
         self.release_button.clicked.connect(self._open_download_url)
         self.release_button.setVisible(bool(self.download_url))
 
-        self.current_label = BodyLabel(tr('当前版本 {version}', version=self.current_version or tr('未知')), self)
+        current = (tr('检测到开发环境，请在独立便携包中更新') if self.development
+                   else tr('当前版本 {version}', version=self.current_version))
+        self.current_label = BodyLabel(current, self)
+        self.current_label.setWordWrap(True)
         self.status_label = BodyLabel(tr('点击「检查更新」获取可用版本'), self)
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -178,7 +182,7 @@ class NikkeUpdateCard(QWidget):
         threading.Thread(target=run, daemon=True, name='ok-nikke-update-check').start()
 
     def update_to_selected_version(self):
-        if self._busy or self.version_combo.currentIndex() < 0 or self._tasks_active():
+        if self.development or self._busy or self.version_combo.currentIndex() < 0 or self._tasks_active():
             return
         target = self.version_combo.currentText()
         if not target:
@@ -242,6 +246,13 @@ class NikkeUpdateCard(QWidget):
         self.version_combo.clear()
         self.version_combo.addItems(self.tags)
         self.version_combo.blockSignals(False)
+        self._set_version_controls_visible(True)
+        if self.development:
+            self.update_available_changed.emit(False)
+            self.version_combo.setCurrentIndex(0)
+            self._set_status(tr('最近发布 {version}', version=self.tags[0]))
+            self._selection_changed(0)
+            return
         newest_newer = update_config.newest_stable_update(tags, self.current_version)
         self.update_available_changed.emit(newest_newer is not None)
         if newest_newer is not None and newest_newer != self._notified_version:
@@ -249,7 +260,6 @@ class NikkeUpdateCard(QWidget):
             communicate.notification.emit(
                 tr('发现新版本 {version}，可在「关于 → 应用更新」一键升级。', version=newest_newer),
                 tr('ok-nikke 更新'), False, self.NOTIFY_TRAY_BALLOON, None, None, None)
-        self._set_version_controls_visible(True)
         if newest_newer is not None:
             index = self.tags.index(newest_newer) if newest_newer in self.tags else 0
             self.version_combo.setCurrentIndex(index)
@@ -271,12 +281,15 @@ class NikkeUpdateCard(QWidget):
             self.update_button.setEnabled(False)
             self._set_notes('')
             return
-        direction = update_config.compare(target, self.current_version)
-        action = tr({1: '更新', -1: '降级'}.get(direction, '当前版本'))
-        self.update_button.setText(action)
         self._refresh_action()
         if _index is not None:
             self.notes_target_changed.emit(target)
+        if self.development:
+            self._set_notes('')
+            return
+        direction = update_config.compare(target, self.current_version)
+        action = tr({1: '更新', -1: '降级'}.get(direction, '当前版本'))
+        self.update_button.setText(action)
         if direction == 0:
             self._set_notes(tr('当前已是 {target}。', target=target))
         else:
@@ -287,6 +300,10 @@ class NikkeUpdateCard(QWidget):
         return self.state is not None and (self.state.busy or self.state.blocked)
 
     def _refresh_action(self):
+        if self.development:
+            self.update_button.setEnabled(False)
+            self.update_button.setToolTip(self.current_label.text())
+            return
         target = self.version_combo.currentText()
         running = self._tasks_active()
         changed = bool(target and update_config.compare(target, self.current_version))
