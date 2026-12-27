@@ -11,7 +11,6 @@ def is_admin():
 
 
 def request_admin():
-    # 以管理员权限重新启动当前脚本，返回是否成功（失败通常是用户取消了 UAC）
     script = os.path.abspath(sys.argv[0])
     params = f'"{script}"'
     if len(sys.argv) > 1:
@@ -27,7 +26,6 @@ if __name__ == '__main__':
         if not request_admin():
             print('需要管理员权限！请在弹出的 UAC 窗口中点击"是"，或手动以管理员身份运行本程序。')
             sys.exit(1)
-        # 已请求提权，由新的管理员进程运行，当前进程退出
         sys.exit(0)
 
     import ok

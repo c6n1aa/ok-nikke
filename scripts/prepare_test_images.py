@@ -1,12 +1,10 @@
-"""从本地 Git 对象库还原锁定的测试截图。仅在开发与 CI 测试前使用。"""
-
 import os
 import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# test-images 分支的根树。首版也可从主仓库历史 eef8e2d:tests/images 取得。
+# test-images 分支的根树，离线准备方法见 docs/development.md。
 IMAGE_TREE = '9b5eedbd5a296f4dd7a38698832ff53b4d6fbcad'
 
 

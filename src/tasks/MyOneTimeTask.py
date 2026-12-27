@@ -7,7 +7,6 @@ from src.tasks.NikkeBaseTask import NikkeBaseTask
 
 
 class MyOneTimeTask(NikkeBaseTask):
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "配置演示任务"
@@ -112,7 +111,7 @@ class MyOneTimeTask(NikkeBaseTask):
             options = self.config_type[key]["options_available"]
             if any(item not in options for item in value):
                 return "请仅选择可用的下拉框选项值。"
-        return None  # 未命中任何校验规则：返回 None 表示通过。
+        return None
 
     def show_config_values(self):
         for key, value in self.config.items():
@@ -122,7 +121,6 @@ class MyOneTimeTask(NikkeBaseTask):
         self.log_info("已显示按钮通知。", notify=True)
 
     def translate_config_value(self, value):
-        # 布尔值走 str(value)，msgid 固定为 "True"/"False"，各语言词条里单独给译文。
         if isinstance(value, bool):
             return og.app.tr(str(value))
         if isinstance(value, str):
@@ -132,10 +130,10 @@ class MyOneTimeTask(NikkeBaseTask):
         return value
 
     def find_some_text_on_bottom_right(self):
-        return self.ocr(box="bottom_right",match="方舟", log=True) #指定box以提高ocr速度
+        return self.ocr(box="bottom_right",match="方舟", log=True)
 
     def find_some_text_with_relative_box(self):
-        return self.ocr(0.5, 0.5, 1, 1, match=re.compile("招"), log=True) #指定box以提高ocr速度
+        return self.ocr(0.5, 0.5, 1, 1, match=re.compile("招"), log=True)
 
     def test_find_one_feature(self):
         return self.find_one('ark')

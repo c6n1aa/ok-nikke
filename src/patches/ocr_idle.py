@@ -1,5 +1,3 @@
-"""任务队列空闲后归还 ONNX Runtime 的 CPU 内存池，保留 OCR 会话。"""
-
 import threading
 import time
 from functools import partial
@@ -43,7 +41,6 @@ class IdleArena:
                 self._deadline = None
                 return delay
 
-            # 入队、提交调试作业、暂停及恢复都会递增唤醒序号，短任务也要重新计时。
             version = executor._get_wake_version()
             now = time.perf_counter()
             if self._deadline is None or self._wake_version != version:
@@ -100,7 +97,7 @@ def _prepare_shrink(engine, arena):
 
     options = onnxruntime.RunOptions()
     options.add_run_config_entry('memory.enable_memory_arena_shrinkage', 'cpu:0')
-    # 直接调用原会话，避免维护推理再次标记内存池待回收。
+    # 绕过 IdleArena.track，避免回收操作再次触发回收。
     return partial(detector._session.run, None, {entry.name: np.zeros(_INPUT_SHAPE, dtype=np.float32)}, options)
 
 
@@ -110,7 +107,6 @@ def apply():
     original_delay = TaskExecutor.next_trigger_delay
 
     def next_trigger_delay(self, default=1.0):
-        # 2.0.22 的 execute() 只在没有任务和作业时走到这里。
         delay = original_delay(self, default)
         try:
             engine = self._ocr_lib.get('default')

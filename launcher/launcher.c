@@ -1,16 +1,3 @@
-/*
- * ok-nikke 入口 shim：ok-nikke.exe -> python\pythonw.exe main.py [额外参数]
- *
- * - UAC：manifest 声明 requestAdministrator，子进程继承提权，应用内更新/重启不再二次弹窗。
- * - 便携性：用户只需双击一个 exe，不必知道 python\ 的存在。
- * - 工作目录：框架路径解析（Config.config_file / og.app_path / check_mutex）基于 cwd，这里用 exe 目录强制。
- *
- * 拉起应用后立即退出，不等待子进程、不持有句柄、无控制台窗口，否则会卡住 update.py 等更新流程。
- *
- * 构建：launcher\build.ps1（MinGW 或 MSVC，自动探测）
- */
-
-/* MinGW 的 -municode 已定义这两个宏，加保护避免重定义告警 */
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -19,9 +6,8 @@
 #endif
 #include <windows.h>
 
-#define PATH_BUF 2048  /* 路径缓冲，CreateProcess 上限 32767 */
+#define PATH_BUF 2048
 
-/* GUI 子系统无控制台，出错只能弹窗 */
 static void show_error(const wchar_t *detail)
 {
     MessageBoxW(NULL, detail, L"ok-nikke", MB_OK | MB_ICONERROR);
@@ -33,7 +19,6 @@ static BOOL file_exists(const wchar_t *path)
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-/* out = root \ rel；超长时加 \\?\ 前缀 */
 static void join_path(wchar_t *out, const wchar_t *root, const wchar_t *rel)
 {
     size_t root_len = lstrlenW(root);
@@ -49,7 +34,6 @@ static void join_path(wchar_t *out, const wchar_t *root, const wchar_t *rel)
     lstrcatW(out, rel);
 }
 
-/* 取命令行中程序名之后的部分，用于转发 -t/-e 等参数 */
 static const wchar_t *extra_arguments(void)
 {
     const wchar_t *cmd = GetCommandLineW();
@@ -88,7 +72,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev_instance, PWSTR cmd_line,
         return 1;
     }
 
-    /* 包根 = exe 所在目录 */
     wchar_t root[MAX_PATH];
     lstrcpynW(root, exe, MAX_PATH);
     wchar_t *last_slash = wcsrchr(root, L'\\');
@@ -112,7 +95,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev_instance, PWSTR cmd_line,
         return 2;
     }
 
-    /* 命令行："<pythonw>" "<main.py>" <额外参数>；main.py 用绝对路径，使 sys.argv[0] 落在包根 */
     wchar_t command[PATH_BUF * 2];
     lstrcpynW(command, L"\"", PATH_BUF * 2);
     lstrcatW(command, pythonw);
@@ -131,7 +113,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev_instance, PWSTR cmd_line,
     ZeroMemory(&process, sizeof(process));
     startup.cb = sizeof(startup);
 
-    /* 不继承句柄、不等待、立即关闭句柄：应用独立存活，退出码只表示拉起成功 */
+    /* ok-script 按工作目录读取配置，子进程须从便携包根目录启动。 */
     if (!CreateProcessW(pythonw, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, root,
                         &startup, &process)) {
         wchar_t message[512];

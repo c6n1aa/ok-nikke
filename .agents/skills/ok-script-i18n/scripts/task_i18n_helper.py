@@ -109,11 +109,6 @@ def scan_task(path):
 
 
 def iter_po_paths(i18n_dir):
-    """列出目录下的全部 .po，顺序稳定。
-
-    除了 ok.po（应用 UI），项目里还可能有 ocr.po（游戏画面文字，域为 "ocr"），
-    两者都要编译，因此按后缀遍历而不是只认 ok.po。
-    """
     for root, dirnames, files in os.walk(i18n_dir):
         dirnames.sort()
         for name in sorted(files):
@@ -127,12 +122,7 @@ def find_duplicate_msgids(po):
 
 
 def needs_space_stripped_entries(po_path):
-    """英文词条需要额外一份去掉空格的 msgid。
-
-    OCR 结果经常丢掉词间空格，框架匹配时会先查原串、再查一次去空格串，
-    因此只有空格有意义（英文）的词条需要这份变体。与框架
-    ok.core.translation 里 duplicate_spaced_msgids 的做法一致。
-    """
+    """与 ok.core.translation.duplicate_spaced_msgids 一致，为英文 OCR 补充去空格的查找键。"""
     return any(part.startswith("en") for part in os.path.normpath(po_path).split(os.sep))
 
 

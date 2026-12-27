@@ -1,6 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# 仅本测试文件：mock 出来的 find_one/load_snapshot 返回值已知非空，直接取属性；src/ 仍由这两条规则把关。
-
 import datetime
 import os
 import time
@@ -24,7 +21,7 @@ _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 def _isolate_task_config(task, name):
     os.makedirs(_TEST_CONFIG_DIR, exist_ok=True)
     task.config.config_file = os.path.join(_TEST_CONFIG_DIR, f'{name}.json')
-    task.config.reset_to_default()  # 复位为任务默认值：用例只设自己关心的开关，不读开发者本地配置。
+    task.config.reset_to_default()
     task.config['_execution_states'] = {}
 
 def _fake_box(name, x=10, y=10, w=20, h=20):
@@ -35,7 +32,6 @@ class _DebugOffTestCase(TaskTestCase):
         patcher = patch.object(self.task, '_in_debug', return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # 限时挑战的开放期前置判断会读本地活动日历缓存：统一打桩为「无缓存」，用例不受开发者本地缓存影响。
         calendar_patcher = patch.object(event_calendar, 'load_snapshot', return_value=None)
         calendar_patcher.start()
         self.addCleanup(calendar_patcher.stop)
@@ -103,8 +99,6 @@ class TestRaidTaskSkip(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("solo_raid", "day"))
 
 class TestRaidTaskCalendarGate(_DebugOffTestCase):
-    """限时挑战的开放期前置判断：缓存新鲜时按活动日历时间决定是否进游戏，其余情况交回实机流程。"""
-
     task_class = RaidTask
     task: RaidTask
     config = config
@@ -118,19 +112,16 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
 
     @staticmethod
     def _item(event_type, start, end):
-        """活动日历 raid 分类里的一条状态（时间同接口原文是字符串）。"""
         return {'type': event_type, 'name': event_type, 'start_time': str(start), 'end_time': str(end)}
 
     @staticmethod
     def _gate(status, fetched_at=None):
-        """打桩本地快照，并禁止刷新缓存（前置判断只读缓存）。返回两个 patcher。"""
         snapshot = event_calendar.CalendarSnapshot(
             fetched_at=int(time.time()) if fetched_at is None else fetched_at, events=(), status=status)
         return (patch.object(event_calendar, 'load_snapshot', return_value=snapshot),
                 patch.object(event_calendar, 'refresh', side_effect=AssertionError('前置判断不应刷新缓存')))
 
     def test_log_time_uses_local_timezone(self):
-        # 日志时间带运行机器的本地偏移（不是官方时区 UTC+9 的偏移）：本机不是 UTC+9 时能立刻暴露回归。
         self.assertTrue(_format_local_time(0).endswith(datetime.datetime.now().astimezone().strftime('%z')))
 
     def test_lobby_failure_only_reported_for_pending_raid_not_known_closed(self):
@@ -166,10 +157,9 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
         load, refresh = self._gate({'raid': [self._item('CooperationEvent', now - 7200, now - 3600)]})
         with load, refresh, patch.object(self.task, '_do_coop_flow', side_effect=AssertionError('已结束不应进游戏')):
             self.task._do_coop()
-        self.assertTrue(self.task.is_done('coop', 'day'))  # 与实机「入口不存在」同口径：视为已完成。
+        self.assertTrue(self.task.is_done('coop', 'day'))
 
     def test_later_today_remains_pending_then_runs_only_once(self):
-        # 以北京时间 09、13、15 点重跑，保留同一份完成记录。
         day = datetime.datetime(2026, 12, 26, 10, tzinfo=game_time.GAME_TZ)
         noon = int(day.timestamp()) + 3 * 3600
         windows = [self._item(kind, noon, noon + 5 * 3600) for kind in ('CooperationEvent', 'SoloRaid')]
@@ -206,7 +196,6 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
         snapshot = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status={'raid': events})
         for during_navigation in (snapshot, None):
             def enter(_name, entry, snapshot_at_entry=during_navigation, **kwargs):
-                # 即使就位期间日历失效，开始时的开放判定仍然有效。
                 with patch.object(event_calendar, 'load_snapshot', return_value=snapshot_at_entry):
                     return bool(entry())
 
@@ -231,7 +220,7 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
                 patch.object(self.task, 'try_step', side_effect=lambda fn, **kw: fn() or True), \
                 patch.object(self.task, '_do_coop_flow') as flow:
             self.task._do_coop()
-        flow.assert_called_once()  # 仍在开放期：照常走实机流程。
+        flow.assert_called_once()
         self.assertTrue(self.task.is_done('coop', 'day'))
 
     def test_coop_falls_back_when_snapshot_stale(self):
@@ -241,7 +230,7 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
                 patch.object(self.task, 'try_step', side_effect=lambda fn, **kw: fn() or True), \
                 patch.object(self.task, '_do_coop_flow') as flow:
             self.task._do_coop()
-        flow.assert_called_once()  # 缓存已过新鲜期：时间不可信，交回实机判断。
+        flow.assert_called_once()
 
     def test_coop_falls_back_without_snapshot(self):
         with patch.object(event_calendar, 'load_snapshot', return_value=None), \
@@ -253,10 +242,10 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
 
     def test_coop_skipped_when_entry_missing(self):
         now = int(time.time())
-        load, refresh = self._gate({'raid': [self._item('SoloRaid', now - 3600, now + 3600)]})  # 只有个突条目。
+        load, refresh = self._gate({'raid': [self._item('SoloRaid', now - 3600, now + 3600)]})
         with load, refresh, patch.object(self.task, '_do_coop_flow', side_effect=AssertionError('已下架不应进游戏')):
             self.task._do_coop()
-        self.assertTrue(self.task.is_done('coop', 'day'))  # 新鲜缓存里没有该条目：视为已下架。
+        self.assertTrue(self.task.is_done('coop', 'day'))
 
     def test_solo_raid_skipped_when_calendar_ended(self):
         now = int(time.time())
@@ -267,7 +256,7 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
 
     def test_solo_raid_skipped_when_entry_missing(self):
         now = int(time.time())
-        load, refresh = self._gate({'raid': [self._item('CooperationEvent', now - 3600, now + 3600)]})  # 只有协同条目。
+        load, refresh = self._gate({'raid': [self._item('CooperationEvent', now - 3600, now + 3600)]})
         with load, refresh, patch.object(self.task, '_do_solo_raid_flow', side_effect=AssertionError('已下架不应进游戏')):
             self.task._do_solo_raid()
         self.assertTrue(self.task.is_done('solo_raid', 'day'))
@@ -409,12 +398,11 @@ class TestRaidTaskRun(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("coop", "day"))
 
 def _ws_ensure_then_confirm():
-    """wait_screen 的 side_effect 工厂：ensure_screen 的两轮就位等待返回 False（驱动一次完整导航），其后所有界面确认恒返回 True。"""
     state = {"n": 0}
 
     def fake(name, **kw):
-        state["n"] += 1  # 调用计数。
-        return state["n"] > 2  # 前两次（就位等待）未命中，此后确认命中。
+        state["n"] += 1
+        return state["n"] > 2
 
     return fake
 
@@ -432,7 +420,6 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
         panel = _fake_box("box_lobby_left_side_panel", 0, 0, 100, 100)
         with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_screen", side_effect=[False, False]), patch.object(self.task, "current_screen", return_value=None), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "get_box_by_name", return_value=panel), patch.object(self.task, "find_one", return_value=None) as find_mock, patch.object(self.task, "click_box", side_effect=AssertionError("未找到入口不应点击")):
             self.task._do_coop_flow()
-        # 入口解析只发生一次；分类阶段的通用按钮探测（common_back/common_home）不算入口解析。
         coop_calls = [c for c in find_mock.call_args_list if c.args and c.args[0] == "coop"]
         self.assertEqual(1, len(coop_calls))
         self.assertTrue(coop_calls[0].kwargs.get("use_gray_scale"))
@@ -464,7 +451,7 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
             self.task._do_coop_flow()
         assert_any_call_semantic(wait_mock, "coop_match_page", raise_if_not_found=True)
         assert_any_call_semantic(wait_click_mock, "coop_accpet", raise_if_not_found=True)
-        select_mock.assert_called_once()  # 接受后等待选择界面（内含队友未确认的重排队补点），不走 transition。
+        select_mock.assert_called_once()
         esc_clicked = any(c.args[0]==esc_box for c in click_mock.call_args_list)
         self.assertTrue(esc_clicked)
         lobby_mock.assert_called_once()
@@ -506,14 +493,12 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
                 self.task._do_coop_flow()
     def test_wait_coop_select_page_reaccepts_after_requeue(self):
         accept_box = _fake_box("coop_accpet", 30, 30, 10, 10)
-        # 五轮轮询：首轮跳过（刚点过接受）→ 接受弹窗仍在（已点过，不重点）→ 弹窗消失（本轮作废）
-        # → 再次匹配成功弹出接受（补点一次）→ 进入选择界面。
         accept_seq = [accept_box, None, accept_box, None]
         screen_seq = [False, False, False, False, True]
         calls = {"n": 0}
 
         def fake_wait_until(condition, time_out=0, pre_action=None, **kwargs):
-            while calls["n"] < len(screen_seq):  # 按预设轮次模拟轮询。
+            while calls["n"] < len(screen_seq):
                 if pre_action is not None:
                     pre_action()
                 hit = condition()
@@ -524,8 +509,8 @@ class TestRaidTaskCoopFlow(_DebugOffTestCase):
 
         with patch.object(self.task, "wait_until", side_effect=fake_wait_until), patch.object(self.task, "is_screen", side_effect=screen_seq), patch.object(self.task, "find_one", side_effect=accept_seq) as find_mock, patch.object(self.task, "click_box") as click_mock:
             self.task._wait_coop_select_page()
-        self.assertEqual(4, find_mock.call_count)  # 首轮跳过，其余每轮判定一次接受按钮。
-        click_mock.assert_called_once()  # 重新排队后只补点一次接受。
+        self.assertEqual(4, find_mock.call_count)
+        click_mock.assert_called_once()
         self.assertEqual(accept_box, click_mock.call_args.args[0])
     def test_wait_coop_select_page_timeout_raises(self):
         with patch.object(self.task, "wait_until", return_value=False), patch.object(self.task, "current_screen", return_value="coop_page"):
@@ -566,14 +551,14 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         with patch.object(self.task, "is_screen", side_effect=lambda n: n == "solo_raid_page"), patch.object(self.task, "wait_screen", return_value=True), patch.object(self.task, "find_one", side_effect=lambda name, **kw: {"solo_raid_challenge_mode": cm_box, "common_home": home_box}.get(name)), patch.object(self.task, "click_box") as click_mock, patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=AssertionError("挑战模式不应进入出战判定")):
             self.task._do_solo_raid()
         clicked = [c.args[0] for c in click_mock.call_args_list]
-        self.assertIn(home_box, clicked)  # 识别到挑战模式后应点 common_home 回大厅。
+        self.assertIn(home_box, clicked)
         self.assertTrue(self.task.is_done("solo_raid", "day"))
     def test_solo_result_page_marks_done_without_battle(self):
         entry_box = _fake_box("solo_raid", 5, 5, 10, 10)
         result_box = _fake_box("solo_raid_result", 30, 30, 10, 10)
         with patch.object(self.task, "is_screen", return_value=False), patch.object(self.task, "wait_screen", side_effect=[False] * 5), patch.object(self.task, "current_screen", return_value=None), patch.object(self.task, "wait_until_lobby_after_start", return_value=True), patch.object(self.task, "dismiss_all_popups"), patch.object(self.task, "_get_panel_box", return_value=self._PANEL), patch.object(self.task, "find_one", side_effect=lambda name, **kw: {"solo_raid": entry_box, "solo_raid_result": result_box}.get(name)), patch.object(self.task, "click_box") as click_mock, patch.object(self.task, "next_frame"), patch.object(self.task, "click_relative") as rel_mock, patch.object(self.task, "wait_for_lobby"), patch.object(self.task, "save_failure_screenshot"), patch.object(self.task, "_is_solo_raid_option_enabled", side_effect=AssertionError("结果页不应进入出战判定")):
             self.task._do_solo_raid()
-        assert_called_once_semantic(rel_mock, 0.7, 0.85)  # 结果页应点屏幕右下空白关闭。
+        assert_called_once_semantic(rel_mock, 0.7, 0.85)
         self.assertEqual(1, sum(1 for c in click_mock.call_args_list), "禁用补点后入口只点一次，避免点掉已弹出的结果页")
         self.assertTrue(self.task.is_done("solo_raid", "day"))
     def test_solo_quick_battle_branch(self):
@@ -721,8 +706,6 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         self.assertFalse(self.task.is_done("solo_raid", "day"))
 
 class TestDailyTaskRaidIntegration(_DebugOffTestCase):
-    """验证日常编排：日常开关开启讨伐时按顺序运行 RaidTask 子任务。"""
-
     task_class = RaidTask
     task: RaidTask
 
@@ -761,26 +744,25 @@ class TestDailyTaskRaidIntegration(_DebugOffTestCase):
 
         from src.tasks.DailyTask import DailyTask
         daily = DailyTask(og.executor, None)
-        daily.after_init(executor=ok.task_executor, scene=ok.task_executor.scene)
+        daily.after_init(executor=ok.task_executor, scene=ok.task_executor.scene)  # pyright: ignore[reportOptionalMemberAccess]
         _isolate_task_config(daily, 'DailyTask')
         daily.config["收获"] = False
         daily.config["歼灭"] = False
-        daily.config["前哨基地"] = False  # 与 DailyTask.default_config 的键名一致，隔离新子流程。
+        daily.config["前哨基地"] = False
         daily.config["商店"] = False
         daily.config["付费商店"] = False
-        daily.config["招募"] = False  # 与 DailyTask.default_config 的键名一致，隔离新子流程。
+        daily.config["招募"] = False
         daily.config["方舟"] = True
-        daily.config["Raid"] = True  # 与 DailyTask.default_config 的键名一致，验证讨伐开关真正生效。
+        daily.config["Raid"] = True
         raid_ran = []
 
         with patch.object(daily, "ensure_screen", return_value=True), \
                 patch.object(daily, "run_task_by_class") as run_mock, \
-                patch.object(daily, "_daily_end_flow"):  # 收尾流程会真实抓帧/置前窗口，必须拦截（不碰真实环境）。
-            # 拦截 run_task_by_class：仅验证调用顺序与开关判断，不真正执行子任务。
+                patch.object(daily, "_daily_end_flow"):
             run_mock.side_effect = lambda cls: raid_ran.append(cls.__name__) if cls is RaidTask else None
             daily.run()
         run_calls = [c.args[0] for c in run_mock.call_args_list]
-        self.assertEqual([ArkTask, RaidTask], run_calls)  # 只调度方舟与讨伐，且讨伐排在方舟之后。
+        self.assertEqual([ArkTask, RaidTask], run_calls)
         self.assertIn("RaidTask", raid_ran)
 
 if __name__ == '__main__':

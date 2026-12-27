@@ -1,23 +1,17 @@
-"""OCR 初始化时关闭 ONNX Runtime 遥测，将会话固定为 4 线程并关闭线程自旋。
-
-onnxruntime 默认按物理核数开 intra-op 线程池（det / rec 各一个）且默认开启自旋等待。
-"""
-
 from ok import Logger
 
 from src.patches.ocr_idle import IdleArena
 
 logger = Logger.get_logger(__name__)
 
-_INTRA_OP_THREADS = 4  # onnxruntime 默认等于物理核数
-_INTER_OP_THREADS = 1  # 顺序执行模型，inter-op 线程池保持 1
-_ALLOW_SPINNING = '0'  # 关闭线程自旋
+_INTRA_OP_THREADS = 4
+_INTER_OP_THREADS = 1
+_ALLOW_SPINNING = '0'
 
-_patched = False  # 包装只做一次
+_patched = False
 
 
 def _register_cpu_arena(runtime):
-    """检测和识别按顺序运行，共用一份 CPU 内存池。"""
     try:
         info = runtime.OrtMemoryInfo('Cpu', runtime.OrtAllocatorType.ORT_ARENA_ALLOCATOR,
                                      0, runtime.OrtMemType.DEFAULT)
@@ -29,7 +23,6 @@ def _register_cpu_arena(runtime):
 
 
 def _patch_inference_session():
-    """首次创建 OCR 引擎前关闭遥测，并为推理会话设置线程参数。"""
     global _patched
     if _patched:
         return
@@ -40,7 +33,7 @@ def _patch_inference_session():
     arena = IdleArena() if shared_arena else None
     original_inference_session = onnxruntime.InferenceSession
 
-    class CappedInferenceSession:  # 代理真实会话，其余属性透传。
+    class CappedInferenceSession:
         _nikke_arena = arena
 
         def __init__(self, path_or_bytes, sess_options=None, providers=None, **kwargs):
@@ -65,7 +58,6 @@ def _patch_inference_session():
 
 
 def apply():
-    # 在引擎创建前打补丁：onnxruntime 只在首次建引擎时导入（默认初始化跑在 DefaultOCRInit 线程）。
     from ok.task.TaskExecutor import TaskExecutor
 
     original_create_ocr_lib = TaskExecutor._create_ocr_lib

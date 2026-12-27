@@ -10,7 +10,7 @@ permissions:
 
 env:
   PYTHONIOENCODING: 'UTF-8'
-  STANDALONE_PYTHON: '3.12'  # 与 pyproject.toml 的 requires-python 对齐
+  STANDALONE_PYTHON: '3.12'
 
 jobs:
   build:
@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # release_notes.py 按上一个 tag 区间生成日志，需要完整历史
+          fetch-depth: 0  # release_notes.py 需要上一个标签以来的提交记录。
 
       - name: Verify dependencies and run static checks
         uses: ./.github/actions/check
@@ -41,7 +41,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # 归档解压后顶层即 python/
           $headers = @{ 'User-Agent' = 'ok-nikke-build'; Authorization = "Bearer $env:GITHUB_TOKEN" }
           $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/astral-sh/python-build-standalone/releases?per_page=10' -Headers $headers
           $pattern = "^cpython-$($env:STANDALONE_PYTHON)\.\d+\+.*-x86_64-pc-windows-msvc-install_only\.tar\.gz$"
@@ -63,7 +62,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # 更新流程只用 cmd/git.exe
           $headers = @{ 'User-Agent' = 'ok-nikke-build'; Authorization = "Bearer $env:GITHUB_TOKEN" }
           $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers $headers
           $asset = $release.assets | Where-Object { $_.name -match '^MinGit-\d+(\.\d+)+-64-bit\.zip$' } | Select-Object -First 1
@@ -77,15 +75,13 @@ jobs:
 
       - name: Install deps into package interpreter
         run: |
-          # --no-deps 必须：否则 PySide6-Fluent-Widgets 拉进 PySide6 元包，多几百 MB addons
+          # 与 update.py 的 build_pip_command 一致，保留 pyproject.toml 的依赖排除规则。
           .\python\python.exe -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r requirements.txt
-          # ok/pyappify 必须来自 site-packages（防被重新内联而遮蔽）
           .\python\python.exe -c "import ok, pyappify, sys; print('ok      ', ok.__file__); print('pyappify', pyappify.__file__); assert 'site-packages' in ok.__file__, 'ok 不是来自 site-packages'; assert 'site-packages' in pyappify.__file__, 'pyappify 不是来自 site-packages'"
 
       - name: Write version.txt and default update config
         run: |
           $tag = "${{ github.ref_name }}"
-          # version.txt 必须无 BOM UTF-8
           $noBom = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText((Join-Path $PWD 'version.txt'), "$tag`n", $noBom)
           New-Item -ItemType Directory -Path configs -Force | Out-Null
@@ -95,7 +91,6 @@ jobs:
 
       - name: Build entry shim
         run: |
-          # build.py 有 gcc 时优先 MinGW；vswhere/DevShell 仅为 cl 兜底
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (-not (Test-Path $vswhere)) { throw "找不到 vswhere.exe" }
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -106,7 +101,6 @@ jobs:
 
       - name: Generate release notes
         run: |
-          # changelog/<tag>.md 优先，否则按提交自动生成；正文随后同步进镜像 changelog/
           python .github\scripts\release_notes.py --tag ${{ github.ref_name }} --repo ${{ github.repository }} --out release_notes.md
           Get-Content release_notes.md
 
@@ -120,7 +114,6 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $stage = Join-Path $PWD 'dist/ok-nikke'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          # 只归档标签内容，测试时还原到工作区的图片不随包分发。
           git archive --format=tar -o src.tar $tag
           if ($LASTEXITCODE -ne 0) { throw 'Failed to archive portable sources' }
           tar -xf src.tar -C $stage
@@ -131,9 +124,7 @@ jobs:
           Move-Item python, git, ok-nikke.exe, version.txt $stage
           New-Item -ItemType Directory -Path (Join-Path $stage 'configs') -Force | Out-Null
           Copy-Item configs/update.json (Join-Path $stage 'configs/update.json')
-          # update.py 首次更新会在包根 git init，靠 .gitignore 屏蔽运行时产物
           Get-ChildItem $stage -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          # -a 按扩展名打 zip；Compress-Archive 对 ~1GB 树太慢
           tar -C (Join-Path $PWD 'dist') -a -c -f (Join-Path $PWD 'dist/ok-nikke-win32-portable.zip') ok-nikke
           Get-Item dist/ok-nikke-win32-portable.zip | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length / 1MB, 1)}}
 

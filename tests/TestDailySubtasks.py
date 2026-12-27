@@ -19,16 +19,13 @@ _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
 
 def _isolate_task_config(task, name):
-    """把任务配置重定向到 dev_tools/test_configs 下的临时文件并复位为任务默认值：既不污染真实 configs/，也不读它的值。"""
     os.makedirs(_TEST_CONFIG_DIR, exist_ok=True)
     task.config.config_file = os.path.join(_TEST_CONFIG_DIR, f'{name}.json')
-    task.config.reset_to_default()  # 复位为任务默认值：用例只设自己关心的开关，不读开发者本地配置。
+    task.config.reset_to_default()
     task.config['_execution_states'] = {}
 
 
 class _DebugOffTestCase(TaskTestCase):
-    """基类：测试环境强制 debug=True，本基类将其屏蔽，以便验证正常的已完成/记录逻辑。"""
-
     def setUp(self):
         patcher = patch.object(self.task, '_in_debug', return_value=False)
         patcher.start()
@@ -36,7 +33,6 @@ class _DebugOffTestCase(TaskTestCase):
 
 
 def _fake_box(name, x=1, y=1, w=10, h=10):
-    """构造一个用于 mock 返回的 Box。"""
     return Box(x, y, w, h, name=name)
 
 
@@ -50,7 +46,7 @@ class TestHarvestTask(_DebugOffTestCase):
         super().setUp()
         _isolate_task_config(self.task, 'HarvestTask')
         self.task.clear_done_all()
-        self.task.config["PASS"] = True  # 覆盖配置文件里可能残留的关闭状态。
+        self.task.config["PASS"] = True
 
     def test_config_defaults(self):
         self.assertEqual("收获", self.task.name)
@@ -62,11 +58,11 @@ class TestHarvestTask(_DebugOffTestCase):
         self.assertEqual({"harvest": "day", "pass": "day"}, self.task.done_keys)
 
     def test_run_runs_harvest_then_pass(self):
-        calls = []  # 记录流程执行顺序。
+        calls = []
         with patch.object(self.task, "run_harvest", side_effect=lambda: calls.append("harvest")), \
                 patch.object(self.task, "run_pass", side_effect=lambda: calls.append("pass")):
             self.task.run()
-        self.assertEqual(["harvest", "pass"], calls)  # 收获流程在前，PASS 流程在后。
+        self.assertEqual(["harvest", "pass"], calls)
 
     def test_skip_when_already_done(self):
         self.task.mark_done("harvest", "day")
@@ -105,9 +101,9 @@ class TestHarvestTask(_DebugOffTestCase):
                              side_effect=WaitFailedException("弹窗未完全关闭")) as friend_mock, \
                 patch.object(self.task, "_collect_mailbox") as mailbox_mock:
             self.task.run_harvest()
-        self.assertGreaterEqual(friend_mock.call_count, 1)  # 失败后尝试过至少一次（含重试）。
-        mailbox_mock.assert_called_once()  # 友情点失败不阻塞邮箱流程。
-        self.assertFalse(self.task.is_done("harvest", "day"))  # 全部子流程收尾后仍标记完成。
+        self.assertGreaterEqual(friend_mock.call_count, 1)
+        mailbox_mock.assert_called_once()
+        self.assertFalse(self.task.is_done("harvest", "day"))
 
     def test_debug_mode_skips_done_state(self):
         with patch.object(self.task, '_in_debug', return_value=True):
@@ -117,11 +113,6 @@ class TestHarvestTask(_DebugOffTestCase):
             self.assertFalse(self.task.is_done("pass", "day"))
 
     def _collect_mailbox_flow(self, panel_still_open):
-        """跑一遍邮箱子流程，返回 (wait_click_feature 点过的特征名, 领取按钮点击次数)。
-
-        panel_still_open 模拟收尾时邮箱面板是否还在屏上——领取后的 dismiss_all_popups
-        曾把邮箱面板一起关掉（公告分支误点面板自己的关闭按钮）。
-        """
         claim_box = _fake_box("box_mailbox_claim_feature", 100, 200, 50, 40)
         panel_box = _fake_box("mailbox_close", 300, 40, 25, 24) if panel_still_open else None
         with patch.object(self.task, "wait_click_feature") as click_feature_mock, \
@@ -133,20 +124,19 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_until", return_value=True), \
                 patch.object(self.task, "find_one", return_value=panel_box):
             self.task._collect_mailbox()
-        assert_called_once_semantic(dismiss_mock)  # 领取后统一清理一次弹窗。
-        features = [call.args[0] for call in click_feature_mock.call_args_list]  # 记录点过的入口/关闭按钮。
-        claim_clicks = [call for call in click_mock.call_args_list if call.args[0] is claim_box]  # 领取按钮点击次数。
+        assert_called_once_semantic(dismiss_mock)
+        features = [call.args[0] for call in click_feature_mock.call_args_list]
+        claim_clicks = [call for call in click_mock.call_args_list if call.args[0] is claim_box]
         return features, len(claim_clicks)
 
     def test_collect_mailbox_closes_panel_when_still_open(self):
         features, claim_clicks = self._collect_mailbox_flow(panel_still_open=True)
-        self.assertEqual(["mailbox", "mailbox_close"], features)  # 先进邮箱入口，收尾再点关闭按钮返回。
-        self.assertEqual(1, claim_clicks)  # 领取按钮点一次。
+        self.assertEqual(["mailbox", "mailbox_close"], features)
+        self.assertEqual(1, claim_clicks)
 
     def test_collect_mailbox_succeeds_when_panel_already_closed(self):
-        # 回归：面板被弹窗清理提前关掉时，出口判据是「面板已关闭」，不再等关闭按钮、也不再误报步骤失败。
         features, claim_clicks = self._collect_mailbox_flow(panel_still_open=False)
-        self.assertEqual(["mailbox"], features)  # 只点入口，不再等关闭按钮。
+        self.assertEqual(["mailbox"], features)
         self.assertEqual(1, claim_clicks)
 
     def test_collect_friend_searches_entry_in_right_panel(self):
@@ -156,11 +146,11 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "get_box_by_name", return_value=gift_box), \
                 patch.object(self.task, "wait_click_feature") as click_feature_mock, \
                 patch.object(self.task, "wait_feature"), \
-                patch.object(self.task, "wait_until", return_value=False):  # 送礼按钮不可用：只走入口与关闭按钮。
+                patch.object(self.task, "wait_until", return_value=False):
             self.task._collect_friend()
-        entry_call = click_feature_mock.call_args_list[0]  # 第一次 wait_click_feature 就是好友入口。
+        entry_call = click_feature_mock.call_args_list[0]
         self.assertEqual("friend", entry_call.args[0])
-        self.assertEqual(panel, entry_call.kwargs["box"])  # 入口在右列区域内搜索：活动横幅行数会改变它的 y。
+        self.assertEqual(panel, entry_call.kwargs["box"])
         self.assertEqual(["friend", "friend_close"], [c.args[0] for c in click_feature_mock.call_args_list])
 
     def test_run_pass_skips_when_already_done(self):
@@ -181,7 +171,7 @@ class TestHarvestTask(_DebugOffTestCase):
         with patch.object(self.task, "ensure_screen", return_value=True), \
                 patch.object(self.task, "try_step") as try_mock:
             self.task.run_pass()
-        try_mock.assert_called_once_with(self.task._combined_step, name="PASS", raise_on_fail=False)  # 失败恢复回大厅重试，重试耗尽不抛异常。
+        try_mock.assert_called_once_with(self.task._combined_step, name="PASS", raise_on_fail=False)
         self.assertTrue(self.task.is_done("pass", "day"))
 
     def test_disabled_groups_remain_available_after_enabling_on_same_day(self):
@@ -228,20 +218,19 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "_claim_pass_modal") as claim_mock:
             self.task._combined_step()
         claim_mock.assert_called_once()
-        open_mock.assert_called_once_with(0, False)  # 单 PASS：初始累计翻页次数 0。
+        open_mock.assert_called_once_with(0, False)
 
     def test_combined_step_claims_every_pass_with_red_dot(self):
-        # 多个 PASS：领完一个后翻页继续找下一个，直到某次查找没命中红点才收工。
-        results = [(True, 0), (True, 1), (False, 2)]  # 前两次命中红点，第三次（已累计翻 2 页）无红点。
+        results = [(True, 0), (True, 1), (False, 2)]
         with patch.object(self.task, "_pass_multi", return_value=True), \
                 patch.object(self.task, "_open_pass_modal", side_effect=results) as open_mock, \
                 patch.object(self.task, "_claim_pass_modal") as claim_mock, \
                 patch.object(self.task, "_swipe_pass_page") as swipe_mock:
             self.task._combined_step()
-        self.assertEqual(2, claim_mock.call_count)  # 两个带红点的 PASS 各领取一次。
-        self.assertEqual(2, swipe_mock.call_count)  # 两次领取后各翻一页继续查找。
+        self.assertEqual(2, claim_mock.call_count)
+        self.assertEqual(2, swipe_mock.call_count)
         self.assertEqual([(0, True), (1, True), (2, True)],
-                         [c.args for c in open_mock.call_args_list])  # 累计翻页次数跨轮次传递。
+                         [c.args for c in open_mock.call_args_list])
 
     def test_combined_step_single_pass_claims_once_without_swiping(self):
         with patch.object(self.task, "_pass_multi", return_value=False), \
@@ -252,17 +241,16 @@ class TestHarvestTask(_DebugOffTestCase):
         claim_mock.assert_called_once()
 
     def test_combined_step_stops_when_swipe_limit_reached(self):
-        limit = self.task._PASS_SWIPE_LIMIT  # 翻页次数已用尽。
+        limit = self.task._PASS_SWIPE_LIMIT
         with patch.object(self.task, "_pass_multi", return_value=True), \
                 patch.object(self.task, "_open_pass_modal", return_value=(True, limit)) as open_mock, \
                 patch.object(self.task, "_claim_pass_modal") as claim_mock, \
                 patch.object(self.task, "_swipe_pass_page", side_effect=AssertionError("次数用尽不应再翻页")):
             self.task._combined_step()
-        claim_mock.assert_called_once()  # 上限内命中的这个 PASS 仍照常领取。
+        claim_mock.assert_called_once()
         open_mock.assert_called_once()
 
     def test_combined_step_raises_when_modal_not_closed(self):
-        # 关闭失败（页签文字仍在）时画面还是模态窗，翻页拖拽会落在面板上，必须中止交给 try_step 恢复。
         with patch.object(self.task, "_pass_multi", return_value=True), \
                 patch.object(self.task, "_open_pass_modal", return_value=(True, 0)), \
                 patch.object(self.task, "_claim_pass_modal", return_value=False), \
@@ -275,11 +263,11 @@ class TestHarvestTask(_DebugOffTestCase):
         with patch.object(self.task, "_lobby_right_panel", return_value=panel), \
                 patch.object(self.task, "find_one",
                              side_effect=lambda name, **kw: _fake_box(name) if name == "pass_selector" else None) as find_mock:
-            self.assertTrue(self.task._pass_multi())  # pass_selector 存在即多个 PASS。
-        self.assertEqual(panel, find_mock.call_args.kwargs["box"])  # 在右列区域内搜索，不按标注锚点匹配（横幅行数会变）。
+            self.assertTrue(self.task._pass_multi())
+        self.assertEqual(panel, find_mock.call_args.kwargs["box"])
         with patch.object(self.task, "_lobby_right_panel", return_value=panel), \
                 patch.object(self.task, "find_one", return_value=None):
-            self.assertFalse(self.task._pass_multi())  # 两个入口特征都不存在即单个 PASS。
+            self.assertFalse(self.task._pass_multi())
 
     def test_open_pass_modal_single_pass_with_red_dot(self):
         with patch.object(self.task, "find_red_dot", return_value=_fake_box("dot")) as dot_mock, \
@@ -289,23 +277,22 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_ocr", return_value=[_fake_box("奖励")]) as ocr_wait_mock:
             opened, swipes = self.task._open_pass_modal(0, False)
         self.assertTrue(opened)
-        self.assertEqual(0, swipes)  # 单个 PASS 不翻页，累计翻页次数不变。
+        self.assertEqual(0, swipes)
         dot_mock.assert_called_once_with("box_pass_badge", template_path=self.task._RED_DOT_TEMPLATE,
                                           use_color_fallback=False)
-        assert_called_once_semantic(click_mock, 225, 54)  # x 取 box_pass_area 中心(200+25)，y = 红点中心(1+5) + 标定偏移 48（测试环境无帧，缩放比按标定值 1.0）。
-        kwargs = ocr_wait_mock.call_args.kwargs  # 打开判据走页签文字 OCR，不用随皮肤变的徽章模板。
+        assert_called_once_semantic(click_mock, 225, 54)
+        kwargs = ocr_wait_mock.call_args.kwargs
         self.assertEqual(list(self.task._PASS_TAB_PATTERNS), kwargs["match"])
-        self.assertFalse(kwargs["raise_if_not_found"])  # 未命中由本方法抛带原因的异常。
+        self.assertFalse(kwargs["raise_if_not_found"])
         self.assertEqual("pass_tab_area", kwargs["box"].name)
 
     def test_pass_click_point_scales_offset_by_resolution(self):
-        """点击点的 y 偏移随分辨率等比缩放：1080p 下 2560x1440 标定的 48 应为 36，否则点击点偏低 12px。"""
-        area = _fake_box("box_pass_area", 200, 300, 50, 60)  # 纵向条带：只取 x/宽度。
-        dot = _fake_box("dot")  # 红点框 (1,1,10,10)：中心 y = 1+5 = 6。
+        area = _fake_box("box_pass_area", 200, 300, 50, 60)
+        dot = _fake_box("dot")
         with patch.object(HarvestTask, "width", new_callable=PropertyMock, return_value=1920), \
                 patch.object(HarvestTask, "height", new_callable=PropertyMock, return_value=1080), \
                 patch.object(self.task, "get_box_by_name", return_value=area):
-            self.assertEqual((225, 42), self.task._pass_click_point(dot))  # x = 200+25；y = 6 + round(48*0.75) = 42。
+            self.assertEqual((225, 42), self.task._pass_click_point(dot))
 
     def test_open_pass_modal_raises_when_tab_text_missing(self):
         with patch.object(self.task, "find_red_dot", return_value=_fake_box("dot")), \
@@ -348,10 +335,10 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "wait_ocr", return_value=[_fake_box("奖励")]):
             opened, swipes = self.task._open_pass_modal(0, True)
         self.assertTrue(opened)
-        self.assertEqual(2, swipes)  # 前两页各翻一次，第三页命中。
-        self.assertEqual(2 * self.task._PASS_FLICK_STEPS, move_mock.call_count)  # 前两页各翻页 20 步加速插值，第三页命中。
-        self.assertEqual(3, dot_mock.call_count)  # 每次翻页后重新检测红点。
-        assert_called_once_semantic(click_mock, 110, 54)  # x 取 box_pass_area 中心(100+10)，y = 红点中心(1+5) + 标定偏移 48（测试环境无帧，缩放比按标定值 1.0）。
+        self.assertEqual(2, swipes)
+        self.assertEqual(2 * self.task._PASS_FLICK_STEPS, move_mock.call_count)
+        self.assertEqual(3, dot_mock.call_count)
+        assert_called_once_semantic(click_mock, 110, 54)
 
     def test_pass_rotation_or_stuck(self):
         a = np.full((8, 8, 3), 20, np.uint8)
@@ -379,12 +366,12 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "click", side_effect=AssertionError("超过上限不应打开模态窗")):
             opened, swipes = self.task._open_pass_modal(0, True)
         self.assertFalse(opened)
-        self.assertEqual(self.task._PASS_SWIPE_LIMIT, swipes)  # 翻页次数停在总上限。
-        self.assertEqual(self.task._PASS_SWIPE_LIMIT * self.task._PASS_FLICK_STEPS, move_mock.call_count)  # 8 次翻页各含 20 步加速插值。
+        self.assertEqual(self.task._PASS_SWIPE_LIMIT, swipes)
+        self.assertEqual(self.task._PASS_SWIPE_LIMIT * self.task._PASS_FLICK_STEPS, move_mock.call_count)
 
     def test_swipe_pass_page_slides_left_from_icon_center(self):
-        area = _fake_box("box_pass_area", 20, 60, 40, 20)  # 纵向条带：运行时只取 x/宽度。
-        icon = _fake_box("pass_switch", 30, 100, 30, 24)  # 切换图标中心 = 横幅中心 = 拖拽的 y。
+        area = _fake_box("box_pass_area", 20, 60, 40, 20)
+        icon = _fake_box("pass_switch", 30, 100, 30, 24)
         with patch.object(self.task, "get_box_by_name", return_value=area), \
                 patch.object(self.task, "_find_pass_icon", return_value=icon), \
                 patch.object(HarvestTask, "width", new_callable=PropertyMock, return_value=200), \
@@ -393,12 +380,12 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "move") as move_mock, \
                 patch.object(self.task, "mouse_up") as up_mock:
             self.task._swipe_pass_page()
-        down_mock.assert_called_once_with(40, 112)  # x 取 box_pass_area 中心(20+20)，y 取图标中心(100+12)。
-        self.assertEqual(1 + self.task._PASS_FLICK_STEPS, sleep_mock.call_count)  # 每步 10ms 停顿 + 翻页动画停稳各一次。
-        self.assertEqual(self.task._PASS_FLICK_STEPS, move_mock.call_count)  # 逐帧插值移动。
-        self.assertEqual((100, 112), move_mock.call_args_list[-1].args)  # 终点到达半屏宽 (100,112)。
-        self.assertEqual(40, move_mock.call_args_list[0].args[0])  # 起点从横幅点击区中心 (40) 开始。
-        up_mock.assert_called_once()  # 终点以最高速度松开。
+        down_mock.assert_called_once_with(40, 112)
+        self.assertEqual(1 + self.task._PASS_FLICK_STEPS, sleep_mock.call_count)
+        self.assertEqual(self.task._PASS_FLICK_STEPS, move_mock.call_count)
+        self.assertEqual((100, 112), move_mock.call_args_list[-1].args)
+        self.assertEqual(40, move_mock.call_args_list[0].args[0])
+        up_mock.assert_called_once()
 
     def test_swipe_pass_page_raises_without_switch_icon(self):
         with patch.object(self.task, "_find_pass_icon", return_value=None), \
@@ -416,11 +403,11 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "dismiss_all_popups") as dismiss_mock, \
                 patch.object(self.task, "_close_pass_modal") as close_mock:
             claimed = self.task._claim_pass_modal()
-        self.assertTrue(claimed)  # 关闭成功时返回 True。
+        self.assertTrue(claimed)
         tab_calls = [c.args[0] for c in click_mock.call_args_list if isinstance(c.args[0], str)]
-        self.assertEqual(["box_pass_mission_page", "box_pass_reward_page"], tab_calls)  # 依次切任务页、奖励页。
-        self.assertEqual(2, len([c for c in click_mock.call_args_list if c.args[0] is claim_box]))  # 两页各领一次。
-        assert_called_once_semantic(dismiss_mock)  # 奖励页领取后处理一次奖励遮罩。
+        self.assertEqual(["box_pass_mission_page", "box_pass_reward_page"], tab_calls)
+        self.assertEqual(2, len([c for c in click_mock.call_args_list if c.args[0] is claim_box]))
+        assert_called_once_semantic(dismiss_mock)
         close_mock.assert_called_once()
 
     def test_claim_pass_modal_handles_rank_up(self):
@@ -435,7 +422,7 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "_close_pass_modal"):
             self.task._claim_pass_modal()
         box_calls = [c for c in click_mock.call_args_list if not isinstance(c.args[0], str)]
-        self.assertEqual(3, len(box_calls))  # 任务页领取 + 关闭RANK UP提示 + 奖励页领取。
+        self.assertEqual(3, len(box_calls))
 
     def test_claim_pass_modal_reward_not_available_still_closes(self):
         claim_box = _fake_box("box_pass_reward_claim_feature", 100, 200, 50, 40)
@@ -447,7 +434,6 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "dismiss_all_popups", side_effect=AssertionError("未领取奖励不应处理遮罩")), \
                 patch.object(self.task, "_close_pass_modal") as close_mock:
             self.task._claim_pass_modal()
-        # 领取按钮灰白时只切页签，不点领取按钮。
         self.assertEqual(["box_pass_mission_page", "box_pass_reward_page"],
                          [c.args[0] for c in click_mock.call_args_list])
         close_mock.assert_called_once()
@@ -462,28 +448,28 @@ class TestHarvestTask(_DebugOffTestCase):
                 patch.object(self.task, "dismiss_all_popups"), \
                 patch.object(self.task, "_close_pass_modal", return_value=False) as close_mock:
             claimed = self.task._claim_pass_modal()
-        self.assertFalse(claimed)  # 未确认关闭时把失败上报给调用方，避免上层继续翻页。
+        self.assertFalse(claimed)
         close_mock.assert_called_once()
 
     def test_close_pass_modal_clicks_blank_and_verifies(self):
         with patch.object(self.task, "dismiss_all_popups") as dismiss_mock, \
                 patch.object(self.task, "close_popup_by_blank", return_value=True) as blank_mock:
             closed = self.task._close_pass_modal()
-        self.assertTrue(closed)  # 确认关闭。
+        self.assertTrue(closed)
         assert_called_once_semantic(dismiss_mock, wait_for_popup=False)
-        blank_mock.assert_called_once()  # 走基类通用「点空白 + 验证」。
-        verify = blank_mock.call_args.args[0]  # 关闭判据。
+        blank_mock.assert_called_once()
+        verify = blank_mock.call_args.args[0]
         with patch.object(self.task, "_pass_panel_opened", return_value=False) as panel_mock:
-            self.assertTrue(verify())  # 页签文字消失 = 已关闭。
+            self.assertTrue(verify())
         panel_mock.assert_called_once()
         with patch.object(self.task, "_pass_panel_opened", return_value=True):
-            self.assertFalse(verify())  # 面板仍在 = 未确认关闭。
+            self.assertFalse(verify())
 
     def test_close_pass_modal_returns_false_when_modal_stays(self):
         with patch.object(self.task, "dismiss_all_popups"), \
                 patch.object(self.task, "close_popup_by_blank", return_value=False):
             closed = self.task._close_pass_modal()
-        self.assertFalse(closed)  # 点空白后模态窗仍在：返回关闭失败。
+        self.assertFalse(closed)
 
 
 class TestOutpostDefenseTask(_DebugOffTestCase):
@@ -650,7 +636,6 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         self.assertEqual(1, click_mock.call_count)
         clicked = click_mock.call_args_list[0][0][0]
         self.assertEqual('outpost_defense', clicked.name)
-        # 标注区域 DEFENSE 文字中心点：源图 (707.5, 1202)，缩放 0.9444 后约为 (668, 1135)
         cx = clicked.x + clicked.width / 2
         cy = clicked.y + clicked.height / 2
         self.assertAlmostEqual(cx, 668, delta=15)

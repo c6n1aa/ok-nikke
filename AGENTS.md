@@ -8,7 +8,8 @@
 - 不修改已安装的依赖。框架扩展和运行时补丁只放在 `src/patches/`，新增补丁在 `apply_all()` 注册，职责见 [补丁说明](src/patches/README.md)。
 - 仅使用 PySide6 Essentials。复用 `ok.ui.qt.common.design_system`，不新增 `.qss`、硬编码颜色或控件级 `setStyleSheet`。
 - 不引入遥测、匿名统计、设备追踪或非必要上报。配置、任务记录、日志、截图和识别结果默认留在本地。
-- 注释只写必要事实。临时脚本、调试文件和中间产物放 `dev_tools/`，不提交运行时产物。咨询库 `assets/db/advise.db` 从 `nikke-advise-data` 构建后导入。
+- 默认不写注释或说明性文档字符串。仅保留必要的来源链接、文档引用、跨模块调用约定和代码难以体现的关键限制。禁止逐行解释或复述代码。
+- 临时脚本、调试文件和中间产物放 `dev_tools/`，不提交运行时产物。咨询库 `assets/db/advise.db` 从 `nikke-advise-data` 构建后导入。
 - 提交前查看 `git log --no-merges -5 --format=%s` 和待提交差异。提交信息统一使用英文 Conventional Commits，例如 `fix(ark): handle the arena result dialog`。只提交本次指定的改动。
 
 ## 按需使用技能

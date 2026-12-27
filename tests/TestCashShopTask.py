@@ -14,16 +14,13 @@ _TEST_CONFIG_DIR = os.path.join('dev_tools', 'test_configs')
 
 
 def _isolate_task_config(task, name):
-    """把任务配置重定向到 dev_tools/test_configs 下的临时文件并复位为任务默认值：既不污染真实 configs/，也不读它的值。"""
     os.makedirs(_TEST_CONFIG_DIR, exist_ok=True)
     task.config.config_file = os.path.join(_TEST_CONFIG_DIR, f'{name}.json')
-    task.config.reset_to_default()  # 复位为任务默认值：用例只设自己关心的开关，不读开发者本地配置。
+    task.config.reset_to_default()
     task.config['_execution_states'] = {}
 
 
 class _DebugOffTestCase(TaskTestCase):
-    """基类：测试环境强制 debug=True，本基类将其屏蔽，以便验证正常的已完成/记录逻辑。"""
-
     def setUp(self):
         patcher = patch.object(self.task, '_in_debug', return_value=False)
         patcher.start()
@@ -31,7 +28,6 @@ class _DebugOffTestCase(TaskTestCase):
 
 
 def _fake_box(name, x=1, y=1, w=10, h=10):
-    """构造一个用于 mock 返回的 Box。"""
     return Box(x, y, w, h, name=name)
 
 
@@ -51,15 +47,12 @@ class TestCashShopTask(_DebugOffTestCase):
     def test_config_defaults(self):
         self.assertEqual("付费商店", self.task.name)
         self.assertEqual("自动领取付费商店中STEP UP/每日/每周/每月的免费礼包。", self.task.description)
-        # 无任何用户配置项，仅保留基类的内部完成状态。
         self.assertEqual({"_execution_states"}, set(self.task.default_config.keys()))
 
     def test_registers_cash_shop_screen(self):
-        # 标题区域 OCR 判定付费商店界面，供 assert_screen 复用。
         self.assertEqual("box_sub_pages_title", self.task.screens["cash_shop"]["ocr_box"])
 
     def test_registers_cash_shop_page_screens(self):
-        # 两个礼包子页面：普通页标记在限时页上会误命中（实测 0.862），必须靠 absent 消歧。
         self.assertEqual(["cash_shop_limited_time_package"],
                          self.task.screens["cash_shop_limited_time_page"]["features"])
         self.assertEqual(["cash_shop_ordinary_package"],
@@ -68,7 +61,6 @@ class TestCashShopTask(_DebugOffTestCase):
                          self.task.screens["cash_shop_ordinary_page"]["absent"])
 
     def test_enter_cash_shop_transitions_to_screen(self):
-        # 迁移到 transition 原语：点击入口后由原语等待确认进入付费商店界面。
         with patch.object(self.task, "wait_click_feature") as click_mock, \
                 patch.object(self.task, "wait_screen", return_value=True) as wait_mock:
             self.task._enter_cash_shop()
@@ -226,7 +218,6 @@ class TestCashShopTask(_DebugOffTestCase):
         self.assertEqual(2, state.call_count)
         click_mock.assert_called_once_with(free, after_sleep=1)
         mask_mock.assert_called_once_with(time_out=10)
-        # 免费按钮区域名须与 coco 标注一致，否则 get_box_by_name 返回 None 退化为全屏 OCR。
         box_mock.assert_any_call("box_cash_shop_stepup_free")
         self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
 
@@ -306,7 +297,7 @@ class TestCashShopTask(_DebugOffTestCase):
             self.assertEqual((1200, 690, 227, 129), self._coords(find.call_args.kwargs["box"]))
             ocr.return_value = [remaining, free]
             find.return_value = None
-            enabled.side_effect = [True, False]  # 页签已选中，免费按钮不可用。
+            enabled.side_effect = [True, False]
             self.assertEqual((None, None), self.task._stepup_state(tab_bar, price))
             enabled.side_effect = None
             ocr.reset_mock()
@@ -345,7 +336,6 @@ class TestCashShopTask(_DebugOffTestCase):
         self.assertFalse(self.task.is_done("cash_shop_stepup", "day"))
 
     def test_switch_nav_skips_click_when_already_on_page(self):
-        # 已在目标页：页签处于高亮态、模板匹配不到，必须跳过点击（BUG 现场即此分支缺失）。
         with patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "wait_click_feature", side_effect=AssertionError("已在目标页不应点击")), \
                 patch.object(self.task, "assert_screen", side_effect=AssertionError("已在目标页不应断言")):
@@ -376,7 +366,6 @@ class TestCashShopTask(_DebugOffTestCase):
                 patch.object(self.task, "click_box") as click_mock, \
                 patch.object(self.task, "dismiss_all_popups") as mask_mock:
             self.task._do_ordinary_packs()
-        # 每日已完成被跳过，只点击了每周/每月两个页签。
         self.assertEqual(2, tab_mock.call_count)
         self.assertEqual(2, click_mock.call_count)
         self.assertEqual(["每周", "每月"], [c.kwargs["match"].pattern for c in tab_mock.call_args_list])
@@ -414,7 +403,6 @@ class TestCashShopTask(_DebugOffTestCase):
                 patch.object(self.task, "click_box", side_effect=AssertionError("售罄不应点击购买")), \
                 patch.object(self.task, "dismiss_all_popups", side_effect=AssertionError("售罄不应处理遮罩")):
             self.task._do_ordinary_packs()
-        # 三个页签均售罄：跳过购买但全部标记完成。
         self.assertTrue(self.task.is_done("cash_shop_daily", "day"))
         self.assertTrue(self.task.is_done("cash_shop_weekly", "week"))
         self.assertTrue(self.task.is_done("cash_shop_monthly", "month"))
@@ -427,13 +415,12 @@ class TestCashShopTask(_DebugOffTestCase):
                 patch.object(self.task, "_exit_to_lobby") as exit_mock:
             self.task._combined_step()
         enter_mock.assert_called_once()
-        limit_mock.assert_called_once()  # 进店后先处理消费限制弹窗，再领取礼包。
-        setup_mock.assert_called_once()  # STEP UP 本日未完成（setUp 已清空完成状态），进入领取分支。
+        limit_mock.assert_called_once()
+        setup_mock.assert_called_once()
         ordinary_mock.assert_called_once()
         exit_mock.assert_called_once()
 
     def test_stepup_failure_warning_carries_current_screen(self):
-        # WaitFailedException 自身没有消息（框架 raise WaitFailedException()），失败日志需自带界面上下文。
         with patch.object(self.task, "_enter_cash_shop"), \
                 patch.object(self.task, "_dismiss_spending_limit"), \
                 patch.object(self.task, "_do_stepup_pack", side_effect=WaitFailedException()), \
@@ -446,7 +433,6 @@ class TestCashShopTask(_DebugOffTestCase):
         self.assertIn("cash_shop", warn_mock.call_args_list[0][0][0])
 
     def test_dismiss_spending_limit_clicks_option3_then_confirm(self):
-        # 消费限制弹窗：确认按钮特征命中才处理，随后按「选项 3 → 确认按钮」顺序点击。
         option3 = _fake_box("box_cashshop_limit_option3", 1248, 900, 50, 49)
         confirm = _fake_box("cashshop_spending_limit_confirm", 1314, 1084, 41, 39)
         with patch.object(self.task, "get_box_by_name", return_value=option3), \
@@ -457,7 +443,6 @@ class TestCashShopTask(_DebugOffTestCase):
         self.assertEqual([option3, confirm], [click.args[0] for click in click_mock.call_args_list])
 
     def test_dismiss_spending_limit_skips_when_not_shown(self):
-        # 未弹出弹窗（确认按钮特征未命中）时不点击任何位置。
         with patch.object(self.task, "wait_feature", return_value=None) as feature_mock, \
                 patch.object(self.task, "click_box", side_effect=AssertionError("未弹出弹窗不应点击")):
             self.task._dismiss_spending_limit()

@@ -6,9 +6,8 @@ from qfluentwidgets import BodyLabel, FluentIcon, PrimaryPushButton
 from src.tasks.MyOneTimeTask import MyOneTimeTask
 
 
+# 控件参考 https://github.com/zhiyiYo/PyQt-Fluent-Widgets
 class MyTab(CustomTab):
-#  可以使用https://github.com/zhiyiYo/PyQt-Fluent-Widgets 或PySide6 写自定义Tab
-
     def __init__(self):
         super().__init__()
         self.logger.info(f'MyTab init {self.__class__.__name__}')
@@ -31,7 +30,7 @@ class MyTab(CustomTab):
 
     def button_clicked(self):
         self.logger.info(f'MyTab clicked {self.__class__.__name__}')
-        task = self.get_task(MyOneTimeTask)  # 框架按任务类取实例，未注册时返回 None。
+        task = self.get_task(MyOneTimeTask)
         if task is not None:
             task.run()
         self.logger.info('MyTab clicked finished')

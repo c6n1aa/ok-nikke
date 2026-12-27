@@ -1,12 +1,4 @@
-/* 资源脚本：图标 + 版本信息。
- * UAC manifest 不写在这里：MinGW 的 gcc 会通过 *endfile spec 自动链接它自己的
- * default-manifest.o（asInvoker，资源 ID 同样是 1），与我们的 manifest 冲突
- * （ld: .rsrc merge failure: multiple non-default manifests）。
- * 因此由 build.py 按工具链分别处理：
- *   - MinGW：把 launcher.manifest 编译成同名 default-manifest.o 放进临时目录，
- *            再用 -B 让 gcc 的 spec 找到并链接「我们的那份」（唯一 manifest）；
- *   - MSVC ：把 `1 24 "launcher.manifest"` 追加进本文件后交给 rc.exe（link.exe 不会自动加 manifest）。
- * 路径用正斜杠，windres 与 rc 都接受。 */
+/* 清单由 build.py 的 prepare_resources 按工具链嵌入，避免与 MinGW 默认清单冲突。 */
 #include <windows.h>
 
 1 ICON "../icons/icon.ico"

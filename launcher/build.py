@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""编译入口 shim：launcher/launcher.c -> ok-nikke.exe。
-
-自动探测工具链：优先 MinGW（windres + gcc），其次 MSVC（rc + cl，需在 vcvars 环境）。
-两种工具链的 manifest 嵌入方式不同，见 launcher.rc 顶部注释。构建后校验成品确实带
-requireAdministrator 且未混入 asInvoker 的默认 manifest。
-
-用法：
-    .venv\\Scripts\\python.exe launcher\\build.py
-    python launcher/build.py --no-manifest --out dev_tools/shim-test.exe
-
---no-manifest 只用于本地验证 spawn 行为（带 requireAdministrator 的 exe 每次运行都弹 UAC）；
-发布必须不带这个开关，否则没有图标、也不提权。
-"""
 
 import argparse
 import os
@@ -42,11 +29,6 @@ def run(command, cwd=HERE):
 
 
 def compile_resource(toolchain, rc_text, out_name):
-    """把 rc 文本写成临时脚本并编译为资源文件，返回产物路径。
-
-    临时 rc 放在 launcher/ 下（而非 build-stamp/），否则 rc 里的
-    "../icons/icon.ico" 等相对路径会指错地方。
-    """
     os.makedirs(STAMP_DIR, exist_ok=True)
     rc_path = os.path.join(HERE, f'_build_{os.path.splitext(out_name)[0]}.rc')
     with open(rc_path, 'w', encoding='utf-8') as f:
@@ -74,26 +56,22 @@ def compile_resource(toolchain, rc_text, out_name):
 
 
 def prepare_resources(toolchain):
-    """返回 (需要链接的资源对象列表, 额外的编译参数)。"""
     with open(RESOURCE_SCRIPT, encoding='utf-8') as f:
         base_rc = f.read()
     with open(MANIFEST_FILE, encoding='utf-8') as f:
         f.read()
 
     if toolchain == 'msvc':
-        # MSVC 需自己把 manifest 写进资源（link.exe 不会自动加），资源 ID 1 = EXE 的 manifest
         rc_text = base_rc + '\n1 24 "launcher.manifest"\n'
         return [compile_resource(toolchain, rc_text, 'launcher.res')], []
 
-    # MinGW：gcc 的 *endfile spec 会自动链接 <lib>/default-manifest.o（asInvoker）；
-    # 在 build-stamp 放一份同名对象，用 -B 让 gcc 优先找到它，exe 里只保留这一份 manifest。
+    # MinGW 默认链接 asInvoker 清单，用 -B 替换 default-manifest.o，避免重复嵌入资源 ID 1。
     manifest_obj = compile_resource(toolchain, '1 24 "launcher.manifest"\n', 'default-manifest.o')
     resource = compile_resource(toolchain, base_rc, 'launcher.res')
     return [resource], ['-B', os.path.dirname(manifest_obj) + os.sep]
 
 
 def verify_manifest(exe_path):
-    """校验成品带提权 manifest，且没有混入 asInvoker 的默认 manifest。"""
     with open(exe_path, 'rb') as f:
         blob = f.read()
     has_admin = b'requireAdministrator' in blob

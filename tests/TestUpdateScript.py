@@ -1,5 +1,3 @@
-"""更新脚本测试。版本切换只使用临时便携包与本地合成的 Git 历史。"""
-
 import ast
 import io
 import json
@@ -17,11 +15,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import update  # noqa: E402  被测模块（零第三方依赖）
+import update  # noqa: E402
 
 
 class TestUpdateConfig(unittest.TestCase):
-
     def test_missing_config_uses_defaults(self):
         with tempfile.TemporaryDirectory() as folder:
             config = update.load_update_config(folder)
@@ -52,7 +49,6 @@ class TestUpdateConfig(unittest.TestCase):
 
 
 class TestResolvePipIndex(unittest.TestCase):
-
     def test_explicit_mirrors(self):
         self.assertEqual(update.resolve_pip_index({'pip_index': 'pypi'}), '')
         self.assertEqual(update.resolve_pip_index({'pip_index': 'tuna'}), update.PIP_INDEX_CN)
@@ -63,7 +59,6 @@ class TestResolvePipIndex(unittest.TestCase):
         self.assertEqual(update.resolve_pip_index({'pip_index': 'auto'}, language_id=0x09), '')
 
     def test_default_is_auto(self):
-        # 未配置 pip_index 时按 auto 处理（中文走国内镜像）
         self.assertEqual(update.resolve_pip_index({}, language_id=0x04), update.PIP_INDEX_CN)
         self.assertEqual(update.resolve_pip_index({}, language_id=0x09), '')
 
@@ -73,7 +68,6 @@ class TestResolvePipIndex(unittest.TestCase):
 
 
 class TestResolveGitUrl(unittest.TestCase):
-
     def test_explicit_channels(self):
         self.assertEqual(update.resolve_git_url({'channel': 'github'}), update.GITHUB_GIT_URL)
         self.assertEqual(update.resolve_git_url({'channel': 'CNB'}), update.CNB_GIT_URL)
@@ -90,7 +84,6 @@ class TestResolveGitUrl(unittest.TestCase):
 
 
 class TestRequirementsFingerprint(unittest.TestCase):
-
     BASE = 'pyside6-essentials==6.11.1\nopencv-python==5.0.0.93\n'
 
     def test_comments_and_order_do_not_trigger(self):
@@ -113,7 +106,6 @@ class TestRequirementsFingerprint(unittest.TestCase):
 
 
 class TestPipCommand(unittest.TestCase):
-
     def test_no_deps_is_mandatory(self):
         command = update.build_pip_command('python.exe', 'req.txt')
         self.assertIn('--no-deps', command)
@@ -121,7 +113,6 @@ class TestPipCommand(unittest.TestCase):
         self.assertIn('req.txt', command)
 
     def test_no_cache_dir_keeps_writes_inside_package(self):
-        """零系统写入：不加 --no-cache-dir 时 pip 会写 %LOCALAPPDATA%\\pip\\cache。"""
         self.assertIn('--no-cache-dir', update.build_pip_command('python.exe', 'req.txt'))
 
     def test_index_only_added_when_set(self):
@@ -132,7 +123,6 @@ class TestPipCommand(unittest.TestCase):
 
 
 class TestVersionKey(unittest.TestCase):
-
     def test_numeric_ordering(self):
         tags = ['v0.1.2', 'v0.1.10', 'v0.1.9', 'v0.2.0', 'v1.0.0']
         self.assertEqual(sorted(tags, key=update.version_key),
@@ -149,7 +139,6 @@ class TestVersionKey(unittest.TestCase):
 
 
 class TestParseRemoteTags(unittest.TestCase):
-
     OUTPUT = (
         'aaa\trefs/tags/v0.1.2\n'
         'bbb\trefs/tags/v0.1.2^{}\n'
@@ -239,7 +228,6 @@ class TestPortableTarget(unittest.TestCase):
         self.root = Path(base.name) / 'ok-nikke'
         self.root.mkdir()
         self.folder = str(self.root)
-        # 模拟仓库只允许 file 协议，隔离调用者的工作树、配置和凭据。
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
                    GIT_TERMINAL_PROMPT='0')
@@ -322,7 +310,6 @@ class TestPortableTarget(unittest.TestCase):
         git('init', '-q')
         git('config', 'user.name', 'test')
         git('config', 'user.email', 'test@example.invalid')
-        # 旧便携包随附截图，新标签不再跟踪。来回切换均应保留用户数据和已有依赖。
         image = Path('tests/images/example.png')
         for base in (remote, self.root):
             (base / '.gitignore').write_text('ok-nikke.exe\n', encoding='utf-8')
@@ -381,7 +368,6 @@ class TestPortableTarget(unittest.TestCase):
             self.assertEqual('{}', config.read_text(encoding='utf-8'))
             self.assertEqual('', update.update_target_error(self.folder, git_exe))
 
-        # 本地忽略文件不会出现在 status 中，检出时仍需保留。
         with (self.root / '.git/info/exclude').open('a', encoding='utf-8') as f:
             f.write('mirror-only.txt\n')
         local_file = self.root / 'mirror-only.txt'
@@ -398,9 +384,7 @@ class TestPortableTarget(unittest.TestCase):
 
 
 class TestVersionFile(unittest.TestCase):
-
     def test_read_strips_utf8_bom(self):
-        """CI 用 PowerShell Set-Content -Encoding utf8 写 version.txt 会带 BOM。"""
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, update.VERSION_FILE), 'w', encoding='utf-8-sig') as f:
                 f.write('v0.2.0\n')
@@ -418,7 +402,6 @@ class TestVersionFile(unittest.TestCase):
 
 
 class TestFindGitExe(unittest.TestCase):
-
     def test_prefers_bundled_portable_git(self):
         with tempfile.TemporaryDirectory() as folder:
             bundled = os.path.join(folder, 'git', 'cmd', 'git.exe')
@@ -436,7 +419,6 @@ class TestFindGitExe(unittest.TestCase):
 
 
 class TestWaitForProcessExit(unittest.TestCase):
-
     def test_zero_pid_returns_immediately(self):
         self.assertTrue(update.wait_for_process_exit(0))
 
@@ -445,8 +427,6 @@ class TestWaitForProcessExit(unittest.TestCase):
 
 
 class TestGuardrails(unittest.TestCase):
-    """把文档里的红线变成可执行断言。"""
-
     def test_only_stdlib_imports(self):
         with open(os.path.join(ROOT, 'update.py'), encoding='utf-8') as f:
             tree = ast.parse(f.read())
@@ -467,11 +447,6 @@ class TestGuardrails(unittest.TestCase):
             self.assertIn(name, lines, f'{name} 必须加入 .gitignore')
 
     def test_launcher_sources_are_tracked(self):
-        """入口 shim 的源码必须真的被 git 跟踪。
-
-        踩过的坑：`.gitignore` 里给 PyInstaller 用的 `*.manifest` 把 launcher/launcher.manifest
-        一并忽略，git add 静默跳过 → CI 上构建入口 exe 直接 FileNotFoundError。
-        """
         if not shutil.which('git') or not os.path.exists(os.path.join(ROOT, '.git')):
             self.skipTest('不是 git 工作区')
         required = ['launcher/launcher.c', 'launcher/launcher.manifest', 'launcher/launcher.rc',
@@ -503,8 +478,6 @@ class TestGuardrails(unittest.TestCase):
 
 
 class TestFailureRecordAndConsole(unittest.TestCase):
-    """更新过程对用户可见：进度落日志、失败记录落盘、控制台输出不依赖第三方。"""
-
     def test_progress_is_written_to_log(self):
         with tempfile.TemporaryDirectory() as folder:
             update.progress(folder, 3, '安装依赖…')
@@ -522,12 +495,12 @@ class TestFailureRecordAndConsole(unittest.TestCase):
             self.assertEqual('下载失败：网络不可达', data['reason'])
             update.clear_failure(folder)
             self.assertFalse(os.path.exists(os.path.join(folder, update.FAILED_REL)))
-            update.clear_failure(folder)  # 没有记录时也不能抛
+            update.clear_failure(folder)
 
     def test_console_helpers_do_not_raise_without_console(self):
         with tempfile.TemporaryDirectory() as folder:
-            update.set_console_title('ok-nikke test')  # 无控制台时静默失败
-            update.pause_before_exit(folder, seconds=0)  # 给 0 秒，测试不等待
+            update.set_console_title('ok-nikke test')
+            update.pause_before_exit(folder, seconds=0)
 
 
 if __name__ == '__main__':

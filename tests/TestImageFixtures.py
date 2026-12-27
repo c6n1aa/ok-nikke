@@ -1,5 +1,3 @@
-"""用临时 Git 仓库验证离线测试截图的恢复。"""
-
 import os
 import subprocess
 import tempfile

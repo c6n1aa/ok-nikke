@@ -1,5 +1,3 @@
-"""将发布标签的完整文件树和本次发布说明同步到 CNB，保留镜像自己的提交历史。"""
-
 import base64
 import os
 import re
@@ -33,7 +31,6 @@ def sync_mirror(source: Path, tag: str, remote: str, *, env: dict[str, str] | No
             git('fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', url, ref)
             return git('rev-parse', 'FETCH_HEAD^{commit}')
 
-        # 在临时裸仓库的索引中构造快照，保留文件模式和子模块指针。
         git('init', '--quiet', '--bare')
         release = fetch(str(source.resolve()), tag_ref)
         git('read-tree', release)
@@ -50,7 +47,6 @@ def sync_mirror(source: Path, tag: str, remote: str, *, env: dict[str, str] | No
             return published
 
         head = fetch(remote, MAIN) if MAIN in existing else None
-        # 上次已推送分支但标签推送失败时，直接补发标签。
         if head and git('rev-parse', head + '^{tree}') == tree:
             commit = head
         else:
@@ -70,7 +66,6 @@ if __name__ == '__main__':
         raise SystemExit('Missing CNB_DEPLOY_TOKEN')
     tag = os.environ['GITHUB_REF_NAME']
     auth = base64.b64encode(f'cnb:{token}'.encode()).decode()
-    # 凭据仅通过进程环境传给目标站点，不写入远端 URL。
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='1',
                GIT_CONFIG_KEY_0='http.https://cnb.cool/.extraHeader',
                GIT_CONFIG_VALUE_0=f'Authorization: Basic {auth}')

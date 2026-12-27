@@ -1,5 +1,3 @@
-"""用本地 Git 仓库验证 CNB 镜像同步。"""
-
 import os
 import runpy
 import subprocess
