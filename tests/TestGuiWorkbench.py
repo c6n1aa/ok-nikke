@@ -26,6 +26,7 @@ from ok.util import GlobalConfig as global_config
 from ok.util.config import Config
 from PySide6.QtCore import QEvent, QLocale, QObject, QPoint, QRect, QSignalBlocker, Qt
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
 
 from src import event_calendar, update_config
@@ -562,6 +563,28 @@ class TestGuiWorkbench(unittest.TestCase):
         self.state.daily.config.update(dict.fromkeys(self.state.tasks, False))
         self.state.sync()
         self.assertEqual("仅领取任务奖励", self.tasks.board.hero.buttons.primary.text())
+
+    def test_empty_records_focus_and_escape_stay_in_dialog(self):
+        self.show(self.tasks)
+        self.tasks.board.records.setFocus()
+        for group in (None, "收获"):
+            with self.subTest(group=group):
+                dialog = RecordsDialog(self.host, self.state, group)
+                self.addCleanup(dialog.deleteLater)
+                dialog.show()
+                try:
+                    self.qt.processEvents()
+                    self.assertFalse(dialog.boxes)
+                    self.assertIs(dialog.cancelButton, self.host.focusWidget())
+                    for key in (Qt.Key_Tab, Qt.Key_Backtab):
+                        QTest.keyClick(dialog.cancelButton, key)
+                        self.assertIs(dialog.cancelButton, self.host.focusWidget())
+                    with patch.object(dialog, "reject") as cancel:
+                        QTest.keyClick(dialog.cancelButton, Qt.Key_Escape)
+                        cancel.assert_called_once_with()
+                finally:
+                    dialog.hide()
+        self.saved.assert_not_called()
 
     def test_current_records_group_by_period_and_event(self):
         for key in ("付费商店", "商店"):

@@ -108,6 +108,12 @@ class RecordsDialog(MessageBoxBase):
         self.yesButton.setText(tr("清除所选记录"))
         self.cancelButton.setText(tr("取消" if self.boxes else "关闭"))
         self.refresh()
+        self.cancelButton.setFocus()
+
+    def focusNextPrevChild(self, next):
+        if not self.boxes:
+            return True
+        return super().focusNextPrevChild(next)
 
     def select(self, scope):
         for record, box in self.boxes.items():
