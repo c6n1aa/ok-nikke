@@ -10,6 +10,7 @@ from src.tasks.NikkeBaseTask import NikkeBaseTask
 class CashShopTask(NikkeBaseTask):
     _STEPUP_TAB = re.compile(r"STEP\s*UP", re.IGNORECASE)
     _STEPUP_LABEL = "STEP UP 免费礼包"
+    _STEPUP_PRICE = re.compile(r"(?:[￥¥$]|NT\$)\s*(?:[1-9]\d*(?:\.\d{2})?|0\.(?!00)\d{2})")
 
     done_keys = {
         "cash_shop_stepup": "day",
@@ -76,15 +77,21 @@ class CashShopTask(NikkeBaseTask):
         region = Box(price.x, price.y - above, price.width, price.height + above)
         texts = self._ocr_region_upscaled(region)
         amounts = [t for t in texts if t.y + t.height / 2 >= price.y]
+        free = len(amounts) == 1 and re.fullmatch(r"免费|免費|無料|Free", amounts[0].name, re.IGNORECASE)
+        if not free:
+            # 付费档上移后，框底可能露出下一档的次数。免费档仍检查完整区域。
+            amounts = [t for t in amounts if t.y + t.height / 2 < price.y + price.height * 0.8]
         if len(amounts) != 1 or amounts[0].confidence < 0.9:
             return None, None
         target = amounts[0]
-        if not re.fullmatch(r"免费|免費|無料|Free", target.name, re.IGNORECASE):
+        if not free and not self._STEPUP_PRICE.fullmatch(target.name):
             return None, None
         counts = "".join(t.name for t in texts if t.y + t.height / 2 < price.y and t.confidence >= 0.9)
         remaining = re.findall(r"(\d+)\s*/\s*(\d+)", counts)
         marker = Box(price.x - 290 * scale, price.y - 66 * scale, 227 * scale, 129 * scale)
         sold = self.find_one("cash_shop_free_package_sold_out", box=marker) is not None
+        if not free:
+            return (target.name, None) if remaining == [("1", "1")] and not sold else (None, None)
         if remaining == [("0", "1")] and sold:
             return "sold", None
         if remaining == [("1", "1")] and not sold and self.is_feature_enabled(target, colorfulness_thresh=0.3):
@@ -112,6 +119,8 @@ class CashShopTask(NikkeBaseTask):
                 return
         elif state == "sold":
             self.log_info("STEP UP 免费礼包已售罄，跳过。")
+        elif state and self._STEPUP_PRICE.fullmatch(state):
+            self.log_info(f"STEP UP 当前为付费档（{state}），无需领取，跳过。")
         else:
             self._pack_issues[self._STEPUP_LABEL] = "未完成"
             self.log_warning("未确认 STEP UP 免费礼包状态，跳过。")

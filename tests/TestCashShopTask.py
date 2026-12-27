@@ -221,7 +221,7 @@ class TestCashShopTask(_DebugOffTestCase):
         box_mock.assert_any_call("box_cash_shop_stepup_free")
         self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
 
-    def test_stepup_pack_skips_buy_when_free_not_found(self):
+    def test_stepup_unknown_state_skips_buy_and_reports_incomplete(self):
         with patch.object(self.task, "_switch_nav"), \
                 patch.object(self.task, "get_box_by_name",
                              side_effect=lambda name: _fake_box(name, 100, 100, 50, 50)), \
@@ -243,6 +243,33 @@ class TestCashShopTask(_DebugOffTestCase):
         click.assert_not_called()
         dismiss.assert_not_called()
         self.assertTrue(self.task.is_done("cash_shop_stepup", "day"))
+
+    def test_stepup_paid_tier_skips_without_click_or_daily_issue(self):
+        self._mock_shop_navigation()
+        with (patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box),
+              patch.object(self.task, "wait_click_ocr"), patch.object(self.task, "_do_ordinary_packs") as ordinary,
+              patch.object(self.task, "_stepup_state", return_value=("￥800.00", None)),
+              patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()),
+              patch.object(self.task, "click_box") as click, patch.object(self.task, "log_info") as log,
+              self.task._collect_issues() as issues):
+            self.task.run()
+        click.assert_not_called()
+        ordinary.assert_called_once_with()
+        log.assert_any_call("STEP UP 当前为付费档（￥800.00），无需领取，跳过。")
+        self.assertTrue(self.task.is_done("cash_shop_stepup"))
+        self.assertEqual({}, issues)
+
+    def test_stepup_paid_tier_is_not_confirmation_after_click(self):
+        free = _fake_box("免费")
+        with (patch.object(self.task, "_switch_nav"), patch.object(self.task, "get_box_by_name", side_effect=_fake_box),
+              patch.object(self.task, "wait_click_ocr"), patch.object(self.task, "click_box") as click,
+              patch.object(self.task, "dismiss_all_popups", return_value=True),
+              patch.object(self.task, "_wait_outcome", side_effect=lambda probe, **kw: probe()),
+              patch.object(self.task, "_stepup_state", side_effect=[("free", free), ("￥800.00", None)])):
+            self.task._do_stepup_pack()
+        click.assert_called_once_with(free, after_sleep=1)
+        self.assertFalse(self.task.is_done("cash_shop_stepup"))
+        self.assertEqual({"STEP UP 免费礼包": "未完成"}, self.task._pack_issues)
 
     def test_stepup_transient_free_state_does_not_trigger_a_click(self):
         observations = [("free", _fake_box("免费")), (None, None), ("sold", None), ("sold", None)]
@@ -270,7 +297,9 @@ class TestCashShopTask(_DebugOffTestCase):
         tab_bar = _fake_box("bar", 7, 367, 1150, 81)
         price = _fake_box("price", 1490, 756, 223, 84)
         free = _fake_box("免费", 1588, 790, 60, 30)
-        paid = _fake_box("￥800.00", 1530, 769, 120, 30)
+        paid = Box(1530, 769, 120, 30, confidence=0.94, name="￥800.00")
+        next_count = _fake_box("1/1", 1620, 825, 30, 14)
+        unclear = Box(1530, 769, 120, 30, confidence=0.89, name="￥800.00")
         remaining = _fake_box("剩余1/1", 1570, 689, 78, 23)
         sold = _fake_box("剩余0/1", 1570, 689, 78, 23)
         with patch.object(self.task, "_ref_scale", return_value=1), \
@@ -281,7 +310,14 @@ class TestCashShopTask(_DebugOffTestCase):
             for texts, marker, expected in [
                 ([remaining, free], None, ("free", free)),
                 ([sold, free], _fake_box("SOLD OUT"), ("sold", None)),
-                ([remaining, paid], None, (None, None)),
+                ([remaining, paid], None, ("￥800.00", None)),
+                ([remaining, paid, next_count], None, ("￥800.00", None)),
+                ([remaining, free, next_count], None, (None, None)),
+                ([remaining, unclear], None, (None, None)),
+                ([remaining, _fake_box("800", 1530, 769, 120, 30)], None, (None, None)),
+                ([remaining, paid], _fake_box("SOLD OUT"), (None, None)),
+                ([sold, paid], _fake_box("SOLD OUT"), (None, None)),
+                ([paid], None, (None, None)),
                 ([remaining, paid, free], None, (None, None)),
                 ([free], None, (None, None)),
                 ([remaining, sold, free], None, (None, None)),
