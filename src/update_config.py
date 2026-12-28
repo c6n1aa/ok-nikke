@@ -335,7 +335,7 @@ def fetch_release_notes(tag: str, git_url: str, locale: str) -> str:
 
 def build_update_command(target: str, root: str | None = None, wait_pid: int = 0) -> list:
     root = root or package_root()
-    return [python_exe(root), update_script_path(root), '--root', root, '--target', target,
+    return [python_exe(root), '-I', '-S', update_script_path(root), '--root', root, '--target', target,
             '--wait-pid', str(int(wait_pid or 0))]
 
 

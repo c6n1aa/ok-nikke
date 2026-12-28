@@ -12,7 +12,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 GITHUB_GIT_URL = 'https://github.com/c6n1aa/ok-nikke.git'
@@ -38,7 +40,7 @@ PREV_VERSION_FILE = 'version.txt.prev'
 MARKER_REL = os.path.join('configs', '.updating')
 RUNNER_REL = os.path.join('configs', '.update_runner.py')
 LOG_REL = os.path.join('logs', 'update.log')
-TARGET_REQUIREMENTS_REL = os.path.join('configs', '.requirements.target.txt')
+DEPENDENCY_DIRS = ('Lib/site-packages', 'Scripts')
 FAILED_REL = os.path.join('configs', 'update_failed.json')
 REQUIREMENTS_FILE = 'requirements.txt'
 MAIN_SCRIPT = 'main.py'
@@ -212,10 +214,20 @@ def requirements_fingerprint(text: str):
     return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
 
 
+# -S 排除在用的 site-packages。只切换安装前缀，让新脚本仍指向便携包的解释器。
+STAGED_PIP = """
+import os, runpy, sys
+sys.prefix = sys.exec_prefix = sys.argv.pop(1)
+sys.path.append(os.path.join(sys.prefix, 'Lib', 'site-packages'))
+runpy.run_module('pip', run_name='__main__', alter_sys=True)
+"""
+
+
 def build_pip_command(python_exe: str, requirements_path: str, pip_index: str = ''):
-    """与 CI 保持 --no-deps，避免重新引入 pyproject.toml 排除的 PySide6 元包。"""
+    prefix = os.path.dirname(os.path.abspath(requirements_path))
     command = [
-        python_exe, '-m', 'pip', 'install',
+        python_exe, '-I', '-S', '-X', 'utf8', '-c', STAGED_PIP, prefix,
+        '--isolated', 'install', '--prefix', prefix,
         '--no-deps',
         '--no-cache-dir',
         '--disable-pip-version-check',
@@ -269,12 +281,20 @@ def read_version(root: str) -> str:
         return ''
 
 
-def write_version(root: str, version: str, previous: str = None) -> None:
-    with open(os.path.join(root, VERSION_FILE), 'w', encoding='utf-8') as f:
-        f.write(f'{version}\n')
+def _replace_file(path: Path, data: bytes) -> None:
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with temp:
+            temp.write(data)
+        os.replace(temp.name, path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def write_version(root: str, version: str, previous: str | None = None) -> None:
     if previous is not None:
-        with open(os.path.join(root, PREV_VERSION_FILE), 'w', encoding='utf-8') as f:
-            f.write(f'{previous}\n')
+        _replace_file(Path(root, PREV_VERSION_FILE), f'{previous}\n'.encode())
+    _replace_file(Path(root, VERSION_FILE), f'{version}\n'.encode())
 
 
 def wait_for_process_exit(pid: int, timeout: float = WAIT_PARENT_TIMEOUT) -> bool:
@@ -503,17 +523,70 @@ def _restore_runner_if_missing(root: str) -> None:
 
 def relaunch_app(root: str, pythonw_exe: str) -> None:
     if not os.path.isfile(os.path.join(root, MAIN_SCRIPT)):
-        log(root, f'skip relaunch: {MAIN_SCRIPT} not found')
-        return
-    if not os.path.isfile(pythonw_exe):
-        log(root, f'skip relaunch: {pythonw_exe} not found')
-        return
-    try:
-        subprocess.Popen([pythonw_exe, MAIN_SCRIPT], cwd=root, close_fds=True,
-                         creationflags=CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        log(root, f'relaunched {MAIN_SCRIPT} with {pythonw_exe}')
-    except Exception as error:
-        log(root, f'relaunch failed: {error}')
+        raise FileNotFoundError(MAIN_SCRIPT)
+    subprocess.Popen([pythonw_exe, MAIN_SCRIPT], cwd=root, close_fds=True,
+                     creationflags=CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    log(root, f'relaunched {MAIN_SCRIPT} with {pythonw_exe}')
+
+
+def _fetch_target(git: Git, tag: str) -> str:
+    code, _, err = git.run('fetch', '--depth=1', 'origin', 'tag', tag)
+    if code:
+        raise RuntimeError(f'下载 {tag} 失败：{err or "网络不可达"}')
+    _, ref, _ = git.run('rev-parse', f'refs/tags/{tag}^{{commit}}', check=True)
+    _, names, _ = git.run('ls-tree', '--name-only', ref, check=True)
+    files = set(names.lower().splitlines())
+    if MAIN_SCRIPT not in files or files.intersection({'configs', 'python', 'git', VERSION_FILE, PREV_VERSION_FILE}):
+        raise RuntimeError('目标版本缺少入口或包含便携包运行数据，已取消更新')
+    return ref
+
+
+def _changed_requirements(git: Git, ref: str, force: bool) -> str:
+    _, requirements, _ = git.run('show', f'{ref}:{REQUIREMENTS_FILE}', check=True)
+    fingerprint = requirements_fingerprint(requirements)
+    if not fingerprint:
+        raise RuntimeError('目标版本的依赖清单为空')
+    current = _read_text(os.path.join(git.root, REQUIREMENTS_FILE))
+    return requirements if force or fingerprint != requirements_fingerprint(current or '') else ''
+
+
+def _checkout(git: Git, expected: str) -> None:
+    code, _, err = git.run('checkout', '--no-overwrite-ignore', '--detach', expected)
+    if code:
+        raise RuntimeError(f'切换代码失败：{err}')
+    _check_checkout(git, expected)
+
+
+def _check_checkout(git: Git, expected: str) -> None:
+    _, head, _ = git.run('rev-parse', 'HEAD', check=True)
+    _, changes, _ = git.run('status', '--porcelain', '--untracked-files=no', check=True)
+    if head != expected or changes:
+        raise RuntimeError(f'无法确认代码与提交 {expected} 一致：{changes}')
+
+
+def _restore_checkout(git: Git, old_ref: str) -> None:
+    if git.output('rev-parse', 'HEAD') == old_ref:
+        _check_checkout(git, old_ref)
+    else:
+        _checkout(git, old_ref)
+
+
+def _restore_version(path: Path, content: bytes | None) -> None:
+    if content is None:
+        path.unlink(missing_ok=True)
+    elif not path.exists() or path.read_bytes() != content:
+        _replace_file(path, content)
+
+
+def _switch_dependencies(stage: Path, rollback: ExitStack) -> None:
+    for name in DEPENDENCY_DIRS:
+        live = stage.parent / name
+        saved = stage / f'old-{live.name}'
+        if live.exists():
+            live.rename(saved)
+            rollback.callback(saved.rename, live)
+        (stage / name).rename(live)
+        rollback.callback(live.rename, stage / name)
 
 
 def list_tags(git_url: str, git_exe: str, root: str) -> list:
@@ -571,67 +644,87 @@ def run_update(options) -> int:
 
     git = Git(git_exe, root, dry_run=options.dry_run)
     current_version = read_version(root)
-    failure = {'reason': ''}
     set_console_title(f'ok-nikke 更新中：{current_version or "未知"} -> {options.target}')
 
-    def abort(reason: str, code: int = 1) -> int:
-        failure['reason'] = reason
+    def abort(reason: str) -> None:
         record_failure(root, options.target, reason)
-        _clear_marker(root)
         log(root, f'更新失败：{reason}')
-        log(root, f'当前仍是 {current_version or "未知"}，稍后会自动重启旧版本；详情见 logs/update.log')
-        return code
 
     if options.wait_pid:
         progress(root, 1, '等待旧版本退出…')
         if not wait_for_process_exit(options.wait_pid, options.wait_timeout):
-            return abort(f'旧进程 {options.wait_pid} 在 {int(options.wait_timeout)} 秒内没有退出', 2)
+            abort(f'旧进程 {options.wait_pid} 在 {int(options.wait_timeout)} 秒内没有退出')
+            return 2
     progress(root, 1, f'准备更新到 {options.target}（更新源：{git_url}）')
 
     _backup_runner(root)
-    _write_marker(root, {'target': options.target, 'pid': os.getpid(), 'started': time.time()})
-
+    marker = {'target': options.target, 'pid': os.getpid(), 'started': time.time(), 'version': current_version}
+    _write_marker(root, marker)
+    rollback = ExitStack()
+    stage = None
+    failure = ''
+    can_restart = True
     try:
         ensure_repository(git, root, git_url, current_version)
-        old_ref = git.output('rev-parse', 'HEAD').strip()
+        _, old_ref, _ = git.run('rev-parse', 'HEAD', check=True)
 
         progress(root, 2, f'下载 {options.target} 的代码…')
-        code, _, err = git.run('fetch', '--depth=1', 'origin', 'tag', options.target)
-        if code != 0:
-            return abort(f'下载 {options.target} 失败：{err or "网络不可达"}')
-
-        # 先按目标版本安装依赖，失败时工作区仍保留旧版代码。
+        target_ref = _fetch_target(git, options.target)
+        marker.update(old_ref=old_ref, requirements=file_sha256(os.path.join(root, REQUIREMENTS_FILE)))
         if not options.no_pip:
-            code, new_requirements, _ = git.run('show', f'{options.target}:{REQUIREMENTS_FILE}')
-            old_fingerprint = requirements_fingerprint(_read_text(os.path.join(root, REQUIREMENTS_FILE)) or '')
-            new_fingerprint = requirements_fingerprint(new_requirements) if code == 0 else None
-            if options.force_pip or (new_fingerprint and new_fingerprint != old_fingerprint):
-                progress(root, 3, '依赖有变化，安装依赖（可能需要几分钟）…')
-                log(root, f'dependencies changed (force_pip={options.force_pip}), installing before checkout')
-                if not _install_requirements(root, python_exe, new_requirements, pip_index, options.dry_run,
+            requirements = _changed_requirements(git, target_ref, options.force_pip)
+            if requirements:
+                progress(root, 3, '在临时目录准备依赖（可能需要几分钟）…')
+                stage = Path(tempfile.mkdtemp(prefix='.update-', dir=Path(root, 'python')))
+                marker['stage'] = str(stage)
+                if not _install_requirements(root, python_exe, requirements, pip_index, stage,
                                             options.pip_attempts, options.pip_retry_delay):
-                    return abort('安装依赖失败（详见本窗口上方 pip 输出）')
+                    raise RuntimeError('安装依赖失败（详见本窗口上方 pip 输出）')
             else:
                 progress(root, 3, '依赖没有变化，跳过安装')
 
+        _write_marker(root, marker)
+        log(root, f'切换前状态：{marker}')
         progress(root, 4, f'切换到 {options.target}…')
-        code, _, err = git.run('checkout', '--no-overwrite-ignore', options.target)
-        if code != 0:
-            return abort(f'切换代码失败：{err}')
-
+        rollback.callback(_restore_checkout, git, old_ref)
+        _checkout(git, target_ref)
+        if stage:
+            _switch_dependencies(stage, rollback)
+        for name in (VERSION_FILE, PREV_VERSION_FILE):
+            path = Path(root, name)
+            rollback.callback(_restore_version, path, path.read_bytes() if path.exists() else None)
         write_version(root, options.target, current_version)
-        prune_old_tags(git, root, options.target)
-        _clear_marker(root)
         _restore_runner_if_missing(root)
         clear_failure(root)
-        progress(root, 5, f'更新完成：{current_version or "unknown"} -> {options.target}（重启后生效）')
-        log(root, f'update done: {current_version or "unknown"} -> {options.target} (old_ref={old_ref})')
-    finally:
+        progress(root, 5, f'已切换版本：{current_version} -> {options.target}')
         if not options.no_relaunch:
             progress(root, TOTAL_STEPS, '正在重启应用…')
             relaunch_app(root, pythonw_exe)
-        if failure['reason'] and not options.dry_run:
-            pause_before_exit(root)
+        rollback.pop_all()
+    except (Exception, KeyboardInterrupt) as error:
+        failure = str(error) or '更新已中断'
+        try:
+            rollback.close()
+        except Exception as restore_error:
+            can_restart = False
+            failure += f'。回滚未完成：{restore_error}。已停止自动重启，请保留原目录并另行解压完整便携包'
+    finally:
+        _clear_marker(root)
+        if stage and can_restart:
+            shutil.rmtree(stage, ignore_errors=True)
+
+    if failure:
+        abort(failure)
+        if can_restart and not options.no_relaunch:
+            progress(root, TOTAL_STEPS, f'正在重新启动 {current_version}…')
+            try:
+                relaunch_app(root, pythonw_exe)
+            except OSError as error:
+                abort(f'{failure}。重启旧版本失败：{error}，请手动运行 ok-nikke.exe')
+        pause_before_exit(root)
+        return 1
+    prune_old_tags(git, root, options.target)
+    log(root, f'update done: {current_version} -> {options.target} (old_ref={old_ref})')
     return 0
 
 
@@ -643,24 +736,28 @@ def _read_text(path: str):
         return None
 
 
+def _stage_dependencies(stage: Path) -> None:
+    for name in DEPENDENCY_DIRS:
+        source = stage.parent / name
+        destination = stage / name
+        if destination.exists():
+            shutil.rmtree(destination)
+        if source.exists():
+            shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__'))
+        else:
+            destination.mkdir(parents=True)
+
+
 def _install_requirements(root: str, python_exe: str, requirements_text: str, pip_index: str,
-                          dry_run: bool, attempts: int = PIP_ATTEMPTS,
+                          stage: Path, attempts: int = PIP_ATTEMPTS,
                           retry_delay: float = PIP_RETRY_DELAY) -> bool:
-    if not requirements_text.strip():
-        log(root, 'target tag has empty requirements.txt, skip pip')
-        return True
-    target_path = os.path.join(root, TARGET_REQUIREMENTS_REL)
-    if not dry_run:
-        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-        with open(target_path, 'w', encoding='utf-8') as f:
-            f.write(requirements_text)
-    command = build_pip_command(python_exe, target_path, pip_index)
+    target_path = stage / REQUIREMENTS_FILE
+    target_path.write_text(requirements_text, encoding='utf-8')
+    command = build_pip_command(python_exe, str(target_path), pip_index)
     attempts = max(1, int(attempts))
     for attempt in range(1, attempts + 1):
-        if dry_run:
-            log(root, f'[dry-run] {" ".join(command)}')
-            return True
-        code, out, err = run_command(command, root, timeout=PIP_TIMEOUT)
+        _stage_dependencies(stage)
+        code, out, err = run_command(command, str(stage), timeout=PIP_TIMEOUT)
         if code == 0:
             log(root, f'pip install ok (attempt {attempt})')
             return True

@@ -106,6 +106,23 @@ class TestRequirementsFingerprint(unittest.TestCase):
 
 
 class TestPipCommand(unittest.TestCase):
+    def test_pip_runs_from_staging_with_the_package_interpreter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder) / '待更新 package'
+            pip = stage / 'Lib/site-packages/pip'
+            pip.mkdir(parents=True)
+            (pip / '__init__.py').touch()
+            (pip / '__main__.py').write_text(
+                'import json, sys\nprint(json.dumps([sys.prefix, sys.executable, __file__, sys.path]))',
+                encoding='utf-8')
+            command = update.build_pip_command(sys.executable, str(stage / 'requirements.txt'))
+            result = subprocess.run(command, cwd=stage, capture_output=True, check=True)
+            prefix, exe, module, paths = json.loads(result.stdout)
+            self.assertEqual(Path(prefix), stage)
+            self.assertEqual(Path(exe), Path(sys.executable))
+            self.assertEqual(Path(module), pip / '__main__.py')
+            self.assertNotIn(Path(sys.prefix) / 'Lib/site-packages', map(Path, paths))
+
     def test_no_deps_is_mandatory(self):
         command = update.build_pip_command('python.exe', 'req.txt')
         self.assertIn('--no-deps', command)
@@ -221,7 +238,7 @@ class TestListTagsCommand(unittest.TestCase):
                     run.assert_not_called()
 
 
-class TestPortableTarget(unittest.TestCase):
+class PortableCase(unittest.TestCase):
     def setUp(self):
         base = tempfile.TemporaryDirectory()
         self.addCleanup(base.cleanup)
@@ -240,6 +257,8 @@ class TestPortableTarget(unittest.TestCase):
             (self.root / path).touch()
         update.write_version(self.folder, 'v1.0.0')
 
+
+class TestPortableTarget(PortableCase):
     def _assert_blocked(self, reason):
         before = TestUpdatePreview._snapshot(self.root)
         with redirect_stderr(io.StringIO()) as stderr, ExitStack() as stack:
@@ -381,6 +400,154 @@ class TestPortableTarget(unittest.TestCase):
         self.assertIn('本地修改', update.update_target_error(self.folder, git_exe))
         pip.assert_not_called()
         launch.assert_not_called()
+
+
+class TestUpdateRollback(PortableCase):
+    def setUp(self):
+        super().setUp()
+        git = shutil.which('git')
+        if not git:
+            self.skipTest('需要本地 Git')
+        self.git = git
+        self._make_package()
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch.object(update, 'pause_before_exit'))
+        self.enterContext(patch.object(update, 'set_console_title'))
+        self.launch = self.enterContext(patch.object(update, 'relaunch_app'))
+        self.dep = self.root / 'python/Lib/site-packages/demo.py'
+        self.script = self.root / 'python/Scripts/demo.exe'
+        self.config = self.root / 'configs/preferences.json'
+        self.budget = self.root / 'configs/outpost_gem_budget.sqlite3'
+        for path in (self.dep, self.script, self.config, self.budget):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'original')
+        self.prev = self.root / update.PREV_VERSION_FILE
+        self.prev.write_bytes(b'v0.9.0\r\n')
+        remote = self.root.parent / 'remote'
+        remote.mkdir()
+        for folder, number in ((self.root, 1), (remote, 2)):
+            (folder / '.gitignore').write_text('ok-nikke.exe\n', encoding='utf-8')
+            (folder / 'main.py').write_bytes(str(number).encode())
+            (folder / 'update.py').touch()
+            (folder / 'requirements.txt').write_text(f'demo=={number}\n', encoding='utf-8')
+        for args in (['init'], ['add', '-A'], ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                                               'commit', '-qm', 'target'], ['tag', 'v1.1.0']):
+            subprocess.run([git, *args], cwd=remote, check=True, capture_output=True)
+        self.args = ['--root', self.folder, '--git-exe', git, '--git-url', str(remote),
+                     '--pip-attempts', '1', '--target', 'v1.1.0']
+        self.pip_results = iter(())
+        run = update.run_command
+
+        def offline(command, cwd, **kwargs):
+            if command[0] != str(self.root / 'python/python.exe'):
+                return run(command, cwd, **kwargs)
+            self.assertIn('--no-deps', command)
+            stage = Path(command[command.index('--prefix') + 1])
+            self.assertEqual(stage.parent, self.root / 'python')
+            for path in (self.dep, self.script):
+                copy = stage / path.relative_to(stage.parent)
+                self.assertEqual(copy.read_bytes(), b'original')
+                copy.write_bytes(b'updated')
+                self.assertEqual(path.read_bytes(), b'original')
+            return next(self.pip_results, 0), '', 'interrupted'
+
+        self.enterContext(patch.object(update, 'run_command', side_effect=offline))
+
+    def assert_original(self):
+        self.assertEqual(update.read_version(self.folder), 'v1.0.0')
+        self.assertEqual(self.prev.read_bytes(), b'v0.9.0\r\n')
+        self.assertEqual((self.root / 'main.py').read_bytes(), b'1')
+        for path in (self.dep, self.script, self.config, self.budget):
+            self.assertEqual(path.read_bytes(), b'original')
+        self.assertFalse((self.root / update.MARKER_REL).exists())
+        self.assertFalse(list((self.root / 'python').glob('.update-*')))
+        self.assertTrue((self.root / update.FAILED_REL).is_file())
+        self.assertEqual('', update.update_target_error(self.folder, self.git))
+
+    def test_download_install_and_checkout_failures_keep_old_package(self):
+        self.assertEqual(1, update.main([*self.args, '--target', 'v9.9.9']))
+        self.assert_original()
+        self.pip_results = iter([1])
+        self.assertEqual(1, update.main(self.args))
+        self.assert_original()
+        with patch.object(update, '_checkout', side_effect=PermissionError('locked')):
+            self.assertEqual(1, update.main(self.args))
+        self.assert_original()
+        self.assertEqual(self.launch.call_count, 3)
+
+    def test_pip_retry_discards_partial_install(self):
+        self.pip_results = iter([1, 0])
+        with patch.object(update.time, 'sleep') as sleep:
+            self.assertEqual(0, update.main([*self.args, '--pip-attempts', '2']))
+        sleep.assert_called_once()
+        self.assertEqual(self.dep.read_bytes(), b'updated')
+        self.assertEqual(self.script.read_bytes(), b'updated')
+
+    def test_locked_scripts_mid_switch_restores_both_directories(self):
+        rename = Path.rename
+
+        def locked(path, target):
+            if path.name == 'Scripts' and target == self.script.parent:
+                raise PermissionError('locked scripts')
+            return rename(path, target)
+
+        with patch.object(Path, 'rename', locked):
+            self.assertEqual(1, update.main(self.args))
+        self.assertIn('locked scripts', (self.root / update.FAILED_REL).read_text(encoding='utf-8'))
+        self.assert_original()
+        self.launch.assert_called_once()
+
+    def test_unchanged_requirements_skip_staging_during_downgrade(self):
+        (self.root / 'requirements.txt').write_text('# old comment\ndemo==2\n', encoding='utf-8')
+        update.write_version(self.folder, 'v1.2.0')
+        with patch.object(update, '_install_requirements') as install:
+            self.assertEqual(0, update.main(self.args))
+        install.assert_not_called()
+        self.assertEqual(update.read_version(self.folder), 'v1.1.0')
+        self.assertEqual(self.prev.read_bytes(), b'v1.2.0\n')
+        self.assertEqual(self.dep.read_bytes(), b'original')
+        self.launch.assert_called_once()
+
+    def test_version_replace_failure_restores_code_scripts_and_previous_version(self):
+        replace = os.replace
+
+        def full_disk(source, target):
+            if target == self.root / update.VERSION_FILE:
+                self.assertEqual(self.dep.read_bytes(), b'updated')
+                self.assertEqual((self.root / 'main.py').read_bytes(), b'2')
+                self.assertEqual(self.prev.read_bytes(), b'v1.0.0\n')
+                raise OSError('disk full')
+            replace(source, target)
+
+        with patch.object(os, 'replace', side_effect=full_disk):
+            self.assertEqual(1, update.main(self.args))
+        self.assertIn('disk full', (self.root / update.FAILED_REL).read_text(encoding='utf-8'))
+        self.assert_original()
+        self.launch.assert_called_once()
+
+    def test_relaunch_failure_rolls_back_then_retry_succeeds(self):
+        self.launch.side_effect = [OSError('launch failed'), None]
+        self.assertEqual(1, update.main(self.args))
+        self.assertEqual(self.launch.call_count, 2)
+        self.assert_original()
+        self.assertEqual(0, update.main([*self.args, '--no-relaunch']))
+        self.assertEqual(update.read_version(self.folder), 'v1.1.0')
+        self.assertEqual((self.root / 'main.py').read_bytes(), b'2')
+        self.assertEqual(self.dep.read_bytes(), b'updated')
+        self.assertEqual(self.script.read_bytes(), b'updated')
+        self.assertFalse((self.root / update.FAILED_REL).exists())
+        self.assertFalse(list((self.root / 'python').glob('.update-*')))
+
+    def test_unconfirmed_rollback_keeps_diagnostics_without_relaunch(self):
+        with patch.object(update, 'write_version', side_effect=OSError('disk full')), \
+                patch.object(update, '_restore_checkout', side_effect=PermissionError('locked')):
+            self.assertEqual(1, update.main(self.args))
+        self.launch.assert_not_called()
+        self.assertIn('回滚未完成', (self.root / update.FAILED_REL).read_text(encoding='utf-8'))
+        self.assertFalse((self.root / update.MARKER_REL).exists())
+        self.assertTrue(list((self.root / 'python').glob('.update-*')))
+        self.assertEqual(self.config.read_bytes(), b'original')
+        self.assertEqual(self.budget.read_bytes(), b'original')
 
 
 class TestVersionFile(unittest.TestCase):

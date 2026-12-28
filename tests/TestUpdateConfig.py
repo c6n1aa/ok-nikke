@@ -119,6 +119,8 @@ class TestCommandsAndParsing(unittest.TestCase):
 
     def test_update_command_carries_target_and_wait_pid(self):
         command = update_config.build_update_command('v1.2.3', 'X:\\pkg', wait_pid=4321)
+        self.assertEqual(command[1:3], ['-I', '-S'])
+        self.assertTrue(command[3].endswith('update.py'))
         self.assertEqual(command[command.index('--target') + 1], 'v1.2.3')
         self.assertEqual(command[command.index('--wait-pid') + 1], '4321')
         self.assertEqual(command[command.index('--root') + 1], 'X:\\pkg')

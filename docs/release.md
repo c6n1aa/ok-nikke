@@ -30,7 +30,7 @@ ok-nikke/
 - `.github/workflows/build.yml` 在推送 `v*` 标签后运行静态检查和逐文件测试，再准备内置 Python、依赖和 MinGit，写入版本与默认更新配置，编译入口程序，生成发布说明，同步 CNB，最后打包便携版并创建 GitHub Release。
 - `.github/scripts/sync_cnb.py` 以发布标签的完整 Git 文件树为准，只将 `changelog/<tag>.md` 替换或补写为 CI 生成的发布说明。下一次发布会从 CNB 的 `main` 移除源码中已删除的文件，保留镜像提交历史和旧标签。未提交的构建产物不会同步。重复发布同名标签时，内容一致则跳过，内容不同则停止。
 - `launcher/`：入口 shim 源码（`launcher.c` / `launcher.manifest` / `launcher.rc`）与构建脚本 `build.py`（MinGW 或 MSVC 自动探测）。改图标/提权行为后需重新发版——**入口 exe 与 `python/`、`git/` 都无法通过 git 更新**。
-- `update.py` 用标准库实现应用内更新。拉取目标标签后，先按需执行 `pip install --no-deps`，再检出代码、写入版本号并重启应用。`--list-tags` 用于检查更新。
+- `update.py` 用标准库实现应用内更新。拉取目标标签后，先在临时目录按需执行 `pip install --no-deps`，再切换代码和依赖、写入版本号并重启应用。`--list-tags` 用于检查更新。
 - `.github/scripts/release_notes.py` 只使用标准库。它生成双语草稿、检查中英文正文，并将定稿与下载和版本比较链接合并成 `release_notes.md`。
 - `changelog/<tag>.md` 随标签提交，供应用、GitHub Release 和 CNB 镜像使用。
 
@@ -82,11 +82,17 @@ Get-Content -LiteralPath "dev_tools/release-$tag.md"
 
 1. 「检查更新」调用 `update.py --list-tags`。成功返回 JSON 列表，失败会提示原因。源码目录仍可查询版本和手动下载。`--dry-run` 只输出离线计划。
 2. 应用在退出前检查便携包，`update.py --target <tag> --wait-pid <本进程>` 在写入前复核。首次更新检查版本、入口、内置 Python 与 Git 等文件，后续还检查更新仓库的身份及工作区状态。发现开发目录、外部工作树或本地修改时，请保留原目录，另行解压完整便携包。
-3. 通过检查后等待旧进程退出，首次更新建立 Git 基线，再拉取目标标签。依赖指纹变化时先安装依赖，随后执行 `git checkout --no-overwrite-ignore <tag>` 并写入 `version.txt`。更新日志见 `logs/update.log`。
+3. 更新器等待旧进程退出，首次更新建立 Git 基线，再拉取目标标签并锁定提交。依赖指纹变化或指定 `--force-pip` 时，更新器在 `python/.update-*` 中复制 `Lib/site-packages` 和 `Scripts` 并安装目标依赖。此时需要额外容纳一份依赖和安装临时文件。依赖未变时跳过复制和安装。更新器用 `git checkout --no-overwrite-ignore --detach` 切换并核对提交，再替换依赖目录，最后用同目录临时文件替换版本文件。
 4. **只对正式版提示**：含 `-` 的预发布（如 `v0.2.0-beta.1`）不亮导航徽标、不进版本下拉（判定见 `src/update_config.py` 的 `is_prerelease`，与 `update.py` 的 `version_key` 同源）；需要试预发布的用户到 Release 页手动下载。版本下拉只列最近 5 个正式版（`update_config.selectable_versions` / `MAX_VERSION_OPTIONS`），排除当前版本，选中更旧的版本按钮变「降级」。
 5. **更新日志**常驻「关于」页。当前版本的说明从包内读取，源码模式显示本地最近的版本。发现新版或主动选择其他版本时，会同时预览目标版本。仅在页面可见且缺少目标日志时向所选更新源请求。简体和繁体中文界面优先显示中文，其他界面优先显示英文，单语日志直接显示已有内容。兼容便携包内的日志和 CNB 的完整发布说明。
 
 **发布检查**　升级框架时同步修改 `pyproject.toml`，运行 `uv lock` 和 `uv export --format requirements-txt --no-hashes --no-dev -o requirements.txt`，将两份锁文件随发布代码提交。`version.txt` 和 `version.txt.prev` 由构建与更新流程维护，不入仓。
+
+### 更新失败时
+
+下载或安装失败时，原代码和依赖仍可用。切换代码、替换依赖、写入版本或创建新应用进程失败时，更新器依次还原已改动的版本文件、依赖目录和 Git 提交。确认恢复成功后才重新启动旧版。`--no-relaunch` 会跳过自动重启。配置和珠宝额度库保留在 `configs/`，不参与切换。
+
+查看 `logs/update.log` 和 `configs/update_failed.json` 定位失败原因。若提示回滚未完成，更新器会保留临时目录并停止自动重启。请保留原目录，另行解压完整便携包。此机制只处理更新器能捕获的失败，不涵盖断电、强制结束更新进程或新应用进程启动后的崩溃。
 
 ## 调整构建配置
 
