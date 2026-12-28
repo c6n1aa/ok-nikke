@@ -2110,15 +2110,18 @@ class TestArkTaskChampionArena(_DebugOffTestCase):
         self.assertTrue(self.task.is_done("champion_arena", "day"))
 
     def test_success_marks_done(self):
-        with patch.object(self.task, "_nav_to_ark"), \
+        with patch.object(self.task, "_cheer_window", return_value=event_calendar.WindowState.OPEN), \
+                patch.object(self.task, "_nav_to_ark"), \
                 patch.object(self.task, "_do_champion_arena_cheer_flow") as flow_mock:
             self.task.run()
         flow_mock.assert_called_once()
         self.assertTrue(self.task.is_done("champion_arena", "day"))
 
     def test_failure_not_marked_done(self):
-        with patch.object(self.task, "try_step", side_effect=[True, False]):
+        with patch.object(self.task, "_cheer_window", return_value=event_calendar.WindowState.OPEN), \
+                patch.object(self.task, "try_step", side_effect=[True, False]) as step:
             self.task.run()
+        self.assertEqual(step.call_count, 2)
         self.assertFalse(self.task.is_done("champion_arena", "day"))
 
     def test_closed_by_calendar_when_snapshot_unavailable(self):
