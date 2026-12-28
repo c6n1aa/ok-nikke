@@ -772,6 +772,7 @@ class TestEventTask(_DebugOffTestCase):
             self.assertIsNone(self.task._locate_event_row(event))
 
     def test_run_event_subflows_small_event_scenario(self):
+        self.enterContext(patch.object(self.task, '_probe_menu_entries', return_value=True))
         self.enterContext(patch.object(self.task, '_wait_outcome', side_effect=lambda probe, **kw: probe()))
         self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         def probe(label):
@@ -819,6 +820,7 @@ class TestEventTask(_DebugOffTestCase):
         with patch.object(self.task, "_do_checkin"), patch.object(self.task, "_do_minigame"), \
                 patch.object(self.task, "try_step", side_effect=step), \
                 patch.object(self.task, "is_screen", side_effect=lambda screen: screen == page), \
+                patch.object(self.task, "_probe_menu_entries", side_effect=lambda: page == "event_main"), \
                 patch.object(self.task, "_probe_entry", return_value=True), \
                 patch.object(self.task, "_entry_locked_skip", return_value=False), \
                 patch.object(self.task, "_detail_page_open", return_value=False), \
@@ -855,6 +857,7 @@ class TestEventTask(_DebugOffTestCase):
             nav.assert_called_once()
 
     def test_run_event_subflows_large_event_scenario(self):
+        self.enterContext(patch.object(self.task, '_probe_menu_entries', return_value=True))
         self.enterContext(patch.object(self.task, '_wait_outcome', side_effect=lambda probe, **kw: probe()))
         self.enterContext(patch.object(self.task, '_entry_locked_skip', return_value=False))
         def probe(label):
@@ -990,8 +993,10 @@ class TestEventTask(_DebugOffTestCase):
         self.task._event_identity = event_identity('key1')
         self.task._identity_authoritative = False
         with patch.object(self.task, '_probe_entry', return_value=True), \
-                patch.object(self.task, 'try_step', return_value=True):
+                patch.object(self.task, '_entry_locked_skip', return_value=False), \
+                patch.object(self.task, 'try_step', return_value=True) as step:
             self.task._do_checkin()
+        step.assert_called_once()
         self.assertFalse(self.task.is_done(event_done_key(event_identity('key1'), 'checkin'), 'day'))
 
     def test_subflow_key_none_when_flow_not_identity_scoped(self):
@@ -2659,11 +2664,11 @@ class TestEventTask(_DebugOffTestCase):
         self.task.config['剧情'] = True
         self.task.config['扫荡'] = False
         with patch.object(self.task, '_nav_to_event_main'), \
-                patch.object(self.task, '_entry_box', return_value=Box(60, 700, 30, 20, confidence=1, name='加成奖励妮姬')), \
-                patch.object(self.task, 'transition'), \
+                patch.object(self.task, '_ensure_event_menu') as menu, \
                 patch.object(self.task, '_enter_stage_page') as enter_mock, \
                 patch.object(self.task, '_push_stages', side_effect=[False, True]) as push_mock:
             self.task._flow_story()
+        menu.assert_called_once()
         self.assertEqual(2, push_mock.call_count)
         self.assertEqual(2, enter_mock.call_count)
 
@@ -2785,6 +2790,7 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, '_entry_box', return_value=Box(10, 10, 20, 20, confidence=1, name='加成奖励妮姬')), \
                 patch.object(self.task, 'transition'), \
                 patch.object(self.task, '_probe_event_main', return_value=False), \
+                patch.object(self.task, '_detail_page_open', return_value=False), \
                 patch.object(self.task, '_probe_story_sub_page', return_value=False), \
                 patch.object(self.task, '_push_stages', side_effect=lambda: calls.append('push') or True), \
                 patch.object(self.task, '_sweep_stage', side_effect=lambda stage: calls.append(f'sweep:{stage}')):
@@ -2799,6 +2805,7 @@ class TestEventTask(_DebugOffTestCase):
                 patch.object(self.task, '_entry_box', return_value=Box(10, 10, 20, 20, confidence=1, name='加成奖励妮姬')), \
                 patch.object(self.task, 'transition') as transition_mock, \
                 patch.object(self.task, '_probe_event_main', return_value=False), \
+                patch.object(self.task, '_detail_page_open', return_value=False), \
                 patch.object(self.task, '_probe_story_sub_page', return_value=False), \
                 patch.object(self.task, '_push_stages', side_effect=AssertionError('剧情关闭不应推图')), \
                 patch.object(self.task, '_sweep_stage') as sweep_mock:
