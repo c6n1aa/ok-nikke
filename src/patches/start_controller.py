@@ -637,11 +637,12 @@ def _patch_connection_dialog():
     from ok.ui.qt.common.design_system import DesignToken
     from ok.ui.qt.widget.StartLoadingDialog import StartLoadingDialog
     from PySide6.QtCore import Qt
-    from qfluentwidgets import PushButton
+    from qfluentwidgets import FluentStyleSheet, PushButton
 
     class ConnectionDialog(StartLoadingDialog):
         def __init__(self, seconds_left, parent):
             super().__init__(seconds_left, parent)
+            FluentStyleSheet.DIALOG.apply(self.widget)
             self.cancel_button = PushButton(tr("取消连接"))
             self.cancel_button.clicked.connect(self.cancel_connection)
             layout = self.widget.layout()

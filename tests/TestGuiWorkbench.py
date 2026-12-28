@@ -145,7 +145,7 @@ class TestGuiWorkbench(unittest.TestCase):
             self.qt.processEvents()
             self.qt.sendPostedEvents(None, QEvent.DeferredDelete)
 
-    def test_connection_cancel_button_uses_project_translation_and_follows_status(self):
+    def test_connection_dialog_has_opaque_panel_and_translated_cancel_button(self):
         from ok.ui.qt.MainWindow import StartLoadingDialog
 
         self.show(self.home, 900, 600)
@@ -159,6 +159,8 @@ class TestGuiWorkbench(unittest.TestCase):
         dialog.show()
         self.qt.processEvents()
 
+        panel = dialog.widget.grab().toImage()
+        self.assertEqual(255, panel.pixelColor(panel.width() // 2, 4).alpha())
         button = dialog.cancel_button
         label = dialog.loading_label
         self.assertEqual("Cancel connection", button.text())
