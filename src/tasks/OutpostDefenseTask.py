@@ -107,7 +107,7 @@ class OutpostDefenseTask(NikkeBaseTask):
         if not crop.size:
             return None
         gray = cv2.cvtColor(cv2.resize(crop, (184, 152), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2GRAY)
-        gray = gray[15:-15, 12:-12]
+        gray = gray[15:-15, 24:-24]
         if int(gray.max()) < 160:
             return None
         mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
@@ -119,10 +119,28 @@ class OutpostDefenseTask(NikkeBaseTask):
             bars = [cv2.boundingRect(c) for c in contours]
             if len(bars) == 2 and all(8 <= width <= 23 and height >= h * 0.85 for _, _, width, height in bars):
                 return "11"
+            if len(bars) == 1 and self._has_joined_ones(mask[y:y + h, x:x + w]):
+                return "11"
         digits = cv2.resize(gray[y:y + h, x:x + w], (int(w * 1.6), h), interpolation=cv2.INTER_CUBIC)
         padded = cv2.copyMakeBorder(digits, 15, 15, 7, 7, cv2.BORDER_CONSTANT, value=int(gray[0, 0]))
         strip = cv2.cvtColor(np.tile(padded, (1, 3)), cv2.COLOR_GRAY2BGR)
         return self._parse_wipe_count(self.ocr(frame=strip), w)
+
+    @staticmethod
+    def _has_joined_ones(mask):
+        # 缩放后两个 1 的顶部可能粘连，保留底部以排除闭合的 0。
+        lower = mask[mask.shape[0] // 5:]
+        contours, _ = cv2.findContours(lower, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if len(contours) != 2:
+            return False
+        left, right = sorted(cv2.boundingRect(c) for c in contours)
+        if abs(left[2] - right[2]) > 2 or left[0] + left[2] >= right[0]:
+            return False
+        return all(
+            8 <= width <= 16 and height >= lower.shape[0] * 0.98
+            and cv2.countNonZero(lower[:, x:x + width]) >= lower.shape[0] * width * 0.8
+            for x, _, width, height in (left, right)
+        )
 
     @staticmethod
     def _parse_wipe_count(texts, width):

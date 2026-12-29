@@ -92,7 +92,7 @@ self.try_step(step_fn, name=None, retries=2, recover=True, raise_on_fail=True) -
 1. `save_failure_screenshot(tag)` 存现场到 `screenshots/failure/`（失败截图统一走它，`transition`/哨兵内部已调用，业务代码不另存）；
 2. 记录失败；
 3. `_recover_to_lobby()`：刷新帧 → `dismiss_all_popups(clear_condition=is_screen("lobby"))` → 按 `common_home` 回大厅 → `wait_for_lobby()` 确认。它是普通实例方法，子任务可覆盖追加恢复动作；禁止绕过它硬编码「按坐标回大厅」。任务自己的模态弹窗（不注册为界面、也没有 `common_home`）必须在覆盖里先关掉，关不掉时直接返回 `False`：`wait_for_lobby` 只认 `ark`，弹窗开着时（`ark` 落在面板之外仍能命中）会误报「已回大厅」，随后 `ensure_screen` 既判不出大厅、又拿不到应用内证据，会误进冷启动空等（2026-10-13 日常收尾实机事故）；
-4. 有限重试（默认共尝试 3 次）；恢复失败提前放弃；重试耗尽按 `raise_on_fail` 决定抛异常或返回 `False`。
+4. 默认最多执行 3 次。启用恢复时，每次失败都会尝试回大厅，包括最后一次和 `retries=0` 的情况。只有恢复成功且还有重试次数时才等待并重跑步骤。恢复失败或次数耗尽后，按 `raise_on_fail` 决定抛异常或返回 `False`。
 
 `dismiss_all_popups` 语义要点：**每轮先尝试关一个弹窗，仅当本轮一个都关不到时才检查 `clear_condition`**——遮罩压暗下目标界面特征可能仍命中，先查条件会谎报清理完成。
 

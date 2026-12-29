@@ -2,7 +2,7 @@ import datetime
 import os
 import tempfile
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import PropertyMock, call, patch
 
 import numpy as np
 from ok.feature.Box import Box
@@ -559,6 +559,94 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         for text, width in [("10 10 1", 56), ("10 10 10", 30), ("9 9 8", 30), ("1O 10 10", 56), ("999", 56)]:
             self.assertIsNone(parse([_fake_box(text)], width))
         self.assertIsNone(parse([Box(0, 0, 1, 1, name="10 10 10", confidence=0.89)], 56))
+
+    def _joined_wipe_count(self):
+        frame = np.full((28, 34, 3), 64, dtype=np.uint8)
+        frame[6, 11:19] = 230
+        frame[6:21, 13:15] = 230
+        frame[6:21, 17:19] = 230
+        self.enterContext(patch.object(OutpostDefenseTask, "frame", new_callable=PropertyMock, return_value=frame))
+        box = _fake_box("wipe_out_count", 0, 0, 34, 28)
+        self.enterContext(patch.object(self.task, "get_box_by_name", return_value=box))
+        return frame
+
+    def test_joined_eleven_at_1080p(self):
+        self._joined_wipe_count()
+        with patch.object(self.task, "ocr", return_value=[]) as ocr:
+            self.assertEqual("11", self.task._wipe_count())
+        ocr.assert_not_called()
+
+    def test_joined_eleven_with_bright_border_at_900p(self):
+        frame = np.full((24, 29, 3), 64, dtype=np.uint8)
+        frame[:, -3:] = 235
+        frame[5:7, 9:16] = 230
+        frame[5:18, 11:13] = 230
+        frame[5:18, 14:16] = 230
+        box = _fake_box("wipe_out_count", 0, 0, 29, 24)
+        with patch.object(OutpostDefenseTask, "frame", new_callable=PropertyMock, return_value=frame), \
+                patch.object(self.task, "get_box_by_name", return_value=box), \
+                patch.object(self.task, "ocr", return_value=[]):
+            self.assertEqual("11", self.task._wipe_count())
+
+    def test_joined_count_rejects_ambiguous_strokes(self):
+        frame = self._joined_wipe_count()
+        original = frame.copy()
+        with patch.object(self.task, "ocr", return_value=[]):
+            for name, region, value in [
+                ("solid", np.s_[6:21, 15:17], 230),
+                ("loop", np.s_[19:21, 15:17], 230),
+                ("short", np.s_[13:21, 17:19], 64),
+                ("uneven", np.s_[6:21, 16:17], 230),
+            ]:
+                with self.subTest(name=name):
+                    frame[:] = original
+                    frame[region] = value
+                    self.assertIsNone(self.task._wipe_count())
+
+    def test_joined_ten_still_uses_ocr(self):
+        frame = self._joined_wipe_count()
+        frame[6:21, 20:22] = 230
+        frame[6:8, 17:22] = frame[19:21, 17:22] = 230
+        with patch.object(self.task, "ocr", return_value=[_fake_box("10 10 10")]):
+            self.assertEqual("10", self.task._wipe_count())
+
+    def test_eleven_cannot_override_visible_price_when_gem_template_is_missing(self):
+        button = np.full((32, 160, 3), (230, 145, 10), dtype=np.uint8)
+        with patch.object(OutpostDefenseTask, "frame", new_callable=PropertyMock, return_value=button), \
+                patch.object(self.task, "get_box_by_name", return_value=_fake_box("wipe_out", 0, 0, 160, 32)), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "_wipe_count", return_value="11"), \
+                patch.object(self.task, "ocr", return_value=[_fake_box("进行歼灭")]):
+            self.assertEqual("free", self.task._wipe_kind())
+            button[10:22, 24:36] = 255
+            self.assertIsNone(self.task._wipe_kind())
+
+    def test_free_only_never_submits_paid_wipe(self):
+        for states, expected in [
+            (["free", "gem"], ["wipe_out", "box_wipe_out_close"]),
+            (["gem"], ["box_wipe_out_close"]),
+            ([None, None], []),
+        ]:
+            with self.subTest(states=states), \
+                    patch.object(self.task, "_wait_outcome", side_effect=states), \
+                    patch.object(self.task, "wait_click_feature") as enter, \
+                    patch.object(self.task, "wait_feature") as wait, \
+                    patch.object(self.task, "dismiss_all_popups", return_value=True), \
+                    patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "_submit_gem") as submit:
+                if expected:
+                    self.task._wipe_out_free()
+                    wait.assert_called_once_with("outpost_defense_wipe_out", time_out=10, raise_if_not_found=True)
+                else:
+                    with self.assertRaises(WaitFailedException):
+                        self.task._wipe_out_free()
+                    wait.assert_not_called()
+                enter.assert_called_once_with(
+                    "outpost_defense_wipe_out", time_out=10, raise_if_not_found=True, after_sleep=1
+                )
+                calls = [call(name, raise_if_not_found=True, after_sleep=1) for name in expected]
+                self.assertEqual(calls, click.call_args_list)
+                submit.assert_not_called()
 
     def test_unverified_gem_debit_blocks_another_submission(self):
         self._isolated_budget(2)

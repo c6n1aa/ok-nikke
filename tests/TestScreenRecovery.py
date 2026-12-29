@@ -348,11 +348,13 @@ class TestScreenRecovery(TaskTestCase):
         def step():
             calls.append(1)
 
-        with patch.object(self.task, "save_failure_screenshot") as shot_mock:
+        with patch.object(self.task, "save_failure_screenshot") as shot_mock, \
+                patch.object(self.task, "_recover_to_lobby") as recover:
             result = self.task.try_step(step, name="成功步骤")
         self.assertTrue(result)
         self.assertEqual(1, len(calls))
         shot_mock.assert_not_called()
+        recover.assert_not_called()
 
     def test_try_step_retries_then_raises(self):
         calls = []
@@ -363,12 +365,13 @@ class TestScreenRecovery(TaskTestCase):
 
         with patch.object(self.task, "_recover_to_lobby", return_value=True) as recover_mock, \
                 patch.object(self.task, "save_failure_screenshot") as shot_mock, \
-                patch.object(self.task, "sleep"):
+                patch.object(self.task, "sleep") as sleep:
             with self.assertRaises(WaitFailedException):
                 self.task.try_step(step, name="失败步骤", retries=2)
         self.assertEqual(3, len(calls))
-        self.assertEqual(2, recover_mock.call_count)
+        self.assertEqual(3, recover_mock.call_count)
         self.assertEqual(3, shot_mock.call_count)
+        self.assertEqual([call(1), call(1)], sleep.call_args_list)
 
     def test_try_step_retries_then_success(self):
         calls = []
@@ -387,14 +390,42 @@ class TestScreenRecovery(TaskTestCase):
         self.assertEqual(2, recover_mock.call_count)
 
     def test_try_step_skip_on_fail(self):
-        def step():
-            raise WaitFailedException("失败")
-
-        with patch.object(self.task, "_recover_to_lobby", return_value=True), \
-                patch.object(self.task, "save_failure_screenshot"), \
-                patch.object(self.task, "sleep"):
-            result = self.task.try_step(step, name="跳过步骤", retries=1, raise_on_fail=False)
+        actions = Mock()
+        actions.step.side_effect = WaitFailedException("失败")
+        actions.recover.return_value = True
+        with patch.object(self.task, "_recover_to_lobby", actions.recover), \
+                patch.object(self.task, "save_failure_screenshot", actions.shot), \
+                patch.object(self.task, "sleep", actions.sleep), \
+                patch.object(self.task, "_report_result", actions.report):
+            result = self.task.try_step(actions.step, name="跳过步骤", retries=1, raise_on_fail=False)
         self.assertFalse(result)
+        self.assertEqual(actions.mock_calls, [
+            call.step(), call.shot("跳过步骤"), call.recover(), call.sleep(1),
+            call.step(), call.shot("跳过步骤"), call.recover(), call.report("跳过步骤", "执行失败"),
+        ])
+
+    def test_try_step_without_retries_recovers_even_if_lobby_is_unreachable(self):
+        step = Mock(side_effect=WaitFailedException("失败"))
+        with patch.object(self.task, "_recover_to_lobby", return_value=False) as recover, \
+                patch.object(self.task, "save_failure_screenshot") as shot, \
+                patch.object(self.task, "sleep") as sleep, \
+                patch.object(self.task, "_report_result") as report:
+            self.assertFalse(self.task.try_step(step, name="入口", retries=0, raise_on_fail=False))
+        step.assert_called_once_with()
+        shot.assert_called_once_with("入口")
+        recover.assert_called_once_with()
+        sleep.assert_not_called()
+        report.assert_called_once_with("入口", "执行失败")
+
+    def test_try_step_in_place_never_recovers(self):
+        step = Mock(side_effect=WaitFailedException("失败"))
+        with patch.object(self.task, "_recover_to_lobby") as recover, \
+                patch.object(self.task, "save_failure_screenshot"), \
+                patch.object(self.task, "sleep") as sleep:
+            self.assertFalse(self.task.try_step(step, name="原地重试", retries=1, recover=False, raise_on_fail=False))
+        self.assertEqual(2, step.call_count)
+        recover.assert_not_called()
+        sleep.assert_called_once_with(1)
 
     def test_try_step_stops_when_recovery_fails(self):
         calls = []
@@ -440,10 +471,10 @@ class TestScreenRecovery(TaskTestCase):
         cur_mock.assert_not_called()
 
     def test_stop_during_failure_capture_or_recovery_aborts_retry(self):
-        for source in ("screenshot", "next_frame"):
+        for source, retries in [("screenshot", 2), ("next_frame", 2), ("next_frame", 0)]:
             stopped = TaskDisabledException()
             step = Mock(side_effect=WaitFailedException("入口缺失"))
-            with self.subTest(source=source), \
+            with self.subTest(source=source, retries=retries), \
                     patch.object(self.task, "screenshot") as screenshot, \
                     patch.object(self.task, "next_frame") as refresh, \
                     patch.object(self.task, "dismiss_all_popups") as dismiss, \
@@ -454,7 +485,7 @@ class TestScreenRecovery(TaskTestCase):
                     patch.object(self.task, "_report_result") as report:
                 getattr(self.task, source).side_effect = stopped
                 with self.assertRaises(TaskDisabledException) as ctx:
-                    self.task.try_step(step, name="入口", raise_on_fail=False)
+                    self.task.try_step(step, name="入口", retries=retries, raise_on_fail=False)
                 self.assertIs(ctx.exception, stopped)
                 step.assert_called_once_with()
                 screenshot.assert_called_once_with(name="failure/入口")

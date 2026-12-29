@@ -203,12 +203,11 @@ class NavigationMixin:
                 self.save_failure_screenshot(tag)
                 detail = str(e) or f"当前界面: {self.current_screen()}"
                 self.log_warning(f"步骤 {tag} 第 {attempt}/{retries + 1} 次失败: {detail}")
+                if recover and not self._recover_to_lobby():
+                    self.log_warning(f"步骤 {tag} 恢复回大厅失败，放弃重试。")
+                    break
                 if attempt > retries:
                     break
-                if recover:
-                    if not self._recover_to_lobby():
-                        self.log_warning(f"步骤 {tag} 恢复回大厅失败，放弃重试。")
-                        break
                 self.sleep(1)
         self._report_result(tag, "执行失败")
         if raise_on_fail:
