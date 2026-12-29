@@ -55,7 +55,7 @@ Under **Settings → Appearance and language**, choose Simplified Chinese, Tradi
 
 ## In-app updates
 
-Open **About → Release notes** to read the installed version’s notes offline. When a newer version is available or you select one, its notes appear above the installed version. The app checks the selected update source for missing notes.
+Open **About → Release notes** to read the installed version’s notes offline. New portable packages include only that version’s notes. When an update is available or you select another version, the app fetches missing notes from the corresponding tag on the selected update source. Viewing another version’s notes for the first time usually requires an internet connection.
 
 ![About with the selected and installed versions in the release notes card](images/about.png)
 

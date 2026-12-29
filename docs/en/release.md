@@ -30,7 +30,7 @@ Pull requests run the read-only `.github/workflows/check.yml` workflow, covering
 - `launcher/`: entry shim sources (`launcher.c`, `launcher.manifest`, `launcher.rc`) plus `build.py` (auto-detects MinGW or MSVC). Changing the icon/elevation requires a new release — **the entry exe, `python/` and `git/` cannot be updated through git**.
 - `update.py` uses the standard library to manage in-app updates. It fetches the target tag, stages dependencies with `pip install --no-deps` if needed, switches code and dependencies, writes the version and restarts the app. Use `--list-tags` to check for updates.
 - `.github/scripts/release_notes.py` uses only the Python standard library. It drafts and checks bilingual notes, then combines the reviewed text with download and comparison links in `release_notes.md`.
-- Commit `changelog/<tag>.md` with the release. The app, GitHub Releases and the CNB mirror share this file.
+- `changelog/` tracks only the most recently published `<tag>.md` across stable, beta and alpha releases. Each new portable package and the CNB mirror’s `main` branch include only that release’s notes. Earlier notes remain available under their Git tags and on GitHub Releases.
 
 ## Bilingual Release Notes
 
@@ -66,7 +66,19 @@ if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
 Get-Content -LiteralPath "dev_tools/release-$tag.md"
 ```
 
-Commit the reviewed `changelog/<tag>.md` before tagging. Use `git commit --amend --no-edit` only for a new, unpushed commit created for this release. Otherwise, commit the notes separately. CI passes the generated `release_notes.md` to `softprops/action-gh-release` via `body_path`. The script still reads older single-language notes and can reconstruct a historical release body from commits if a file is missing.
+Drafting, checking and previewing leave older notes in place. After reviewing the preview, run these commands before creating `$tag`.
+
+```powershell
+git fetch --tags origin
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --stage-changelog
+git diff --cached
+```
+
+`--stage-changelog` checks both languages again, stages the new notes and removes older tracked version files from the working tree and index. It only handles version files directly under `changelog/` and leaves other untracked drafts alone. If an old tag is missing or its notes differ from the local copy, resolve the discrepancy before continuing.
+
+Review the staged changes and commit the new notes and deletions together. Use `git commit --amend --no-edit` only for a new, unpushed commit created for this release. Otherwise, commit the notes separately. Check `HEAD` before tagging as shown below. CI repeats the check to catch missing or extra version files before packaging and mirror synchronization.
+
+CI passes the generated `release_notes.md` to `softprops/action-gh-release` via `body_path`. When rebuilding historical release notes, the script checks the working tree first, then reads the original notes from the matching tag, including single-language notes. It falls back to commit history if both copies are missing.
 
 ## Release Artifact
 
@@ -103,11 +115,13 @@ The workflow already declares `permissions: contents: write`; the CNB sync uses 
 
 ## Publishing a New Version
 
-Use the built-in `deploy` skill (`.agents/skills/deploy/`). For a manual release, run the checks, commit the code and changelog as described above, then substitute the release version below to create and push an annotated tag.
+Use the built-in `deploy` skill (`.agents/skills/deploy/`). For a manual release, run the checks and commit the code and notes as described above. Reuse the same `$tag` and confirm each command succeeds before continuing.
 
 ```powershell
-git tag -a v0.x.0 -m v0.x.0
-git push origin HEAD refs/tags/v0.x.0
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-release
+if ($LASTEXITCODE -ne 0) { throw 'Release notes check failed' }
+git tag -a $tag -m $tag
+git push origin HEAD "refs/tags/$tag"
 ```
 
 After a `v*` tag is pushed, GitHub Actions runs the tests, builds the portable zip and creates the GitHub Release; tags containing `-` (e.g. `v0.2.0-beta.1`) are marked as prereleases **and are never offered by the in-app update check** - prereleases are manual-download only.

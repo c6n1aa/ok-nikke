@@ -21,9 +21,9 @@
 
 ## 更新日志
 
-- 后续每个正式版和预发布版都在 `changelog/<tag>.md` 中写简体中文和英文两版，依次用 `### 更新日志`、`### Release Notes` 分隔。两版按相同顺序说明用户能感知的变化、关联问题及升级注意事项。历史单语日志保留原样。
+- 主分支的 `changelog/` 只保留最近一次发布的 `<tag>.md`，包括正式版和预发布版。旧日志从各自的 Git 标签读取，不改写历史标签。每份新日志依次用 `### 更新日志`、`### Release Notes` 分隔简体中文和英文，两版按相同顺序说明用户能感知的变化、关联问题及升级注意事项。
 - 生成草稿后主动改写并翻译每条提交摘要，核对两版含义一致。不要直接复制英文提交记录充当中文正文。启动器或便携包布局变更时，两版都要说明需重新下载完整包。
-- 打标签前运行 `release_notes.py --tag <tag> --check-bilingual` 并检查生成的 Release 正文。完整命令和格式见[发布文档](docs/release.md)。日志随代码提交，供「关于」页、GitHub Release 和 CNB 镜像共用。
+- 运行 `release_notes.py --tag <tag> --check-bilingual` 并检查生成的 Release 正文。审校后用 `--stage-changelog` 自动暂存新日志和旧日志的删除，一起提交。打标签前用 `--check-release` 检查发布提交。完整命令见[发布文档](docs/release.md)。
 
 ## 任务与识别
 

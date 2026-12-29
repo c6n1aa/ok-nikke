@@ -32,7 +32,7 @@ ok-nikke/
 - `launcher/`：入口 shim 源码（`launcher.c` / `launcher.manifest` / `launcher.rc`）与构建脚本 `build.py`（MinGW 或 MSVC 自动探测）。改图标/提权行为后需重新发版——**入口 exe 与 `python/`、`git/` 都无法通过 git 更新**。
 - `update.py` 用标准库实现应用内更新。拉取目标标签后，先在临时目录按需执行 `pip install --no-deps`，再切换代码和依赖、写入版本号并重启应用。`--list-tags` 用于检查更新。
 - `.github/scripts/release_notes.py` 只使用标准库。它生成双语草稿、检查中英文正文，并将定稿与下载和版本比较链接合并成 `release_notes.md`。
-- `changelog/<tag>.md` 随标签提交，供应用、GitHub Release 和 CNB 镜像使用。
+- `changelog/` 只跟踪最近一次发布的 `<tag>.md`，正式版、beta 和 alpha 共用这一规则。每个新便携包和 CNB 镜像的 `main` 只带本次日志。历史日志保留在各自的 Git 标签中，也可在 GitHub Releases 查看。
 
 ## 双语更新日志
 
@@ -68,7 +68,19 @@ if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
 Get-Content -LiteralPath "dev_tools/release-$tag.md"
 ```
 
-将审校后的 `changelog/<tag>.md` 提交到标签对应的提交。仅可用 `git commit --amend --no-edit` 合入本次新建、尚未推送的发布提交，其他情况单独提交日志。CI 通过 `body_path` 将生成的 `release_notes.md` 交给 `softprops/action-gh-release`。旧版单语日志仍可读取，缺少历史文件时脚本保留从提交生成发布说明的兼容逻辑。
+草稿、双语检查和预览均不会清理旧日志。确认预览正确后，用尚未创建的 `$tag` 执行以下命令。
+
+```powershell
+git fetch --tags origin
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --stage-changelog
+git diff --cached
+```
+
+`--stage-changelog` 重新检查双语正文，自动暂存新日志并删除、暂存已跟踪的旧版本日志。脚本只处理 `changelog/` 直属的版本文件，保留其他未跟踪的草稿。旧标签缺失或旧日志与标签内容不符时，先核实原因再继续。
+
+核对暂存区，将新日志和旧日志的删除一起提交。仅可用 `git commit --amend --no-edit` 合入本次新建、尚未推送的发布提交，其他情况单独提交日志。打标签前按下文检查 `HEAD`。CI 会重复检查，防止缺少本次日志或夹带旧日志的提交进入打包和镜像同步流程。
+
+CI 通过 `body_path` 将生成的 `release_notes.md` 交给 `softprops/action-gh-release`。重新生成历史版本的发布说明时，脚本优先使用工作区文件，其次读取对应标签中的原文（包括单语日志），两者都缺失时才从提交记录生成。
 
 ## 发布产物
 
@@ -105,11 +117,13 @@ Get-Content -LiteralPath "dev_tools/release-$tag.md"
 
 ## 发布新版本
 
-推荐使用仓库的 `deploy` 技能（`.agents/skills/deploy/`）。手动发布时先完成检查并按上文提交代码和日志，再将示例版本号替换为实际版本号，创建带注释的标签并推送。
+推荐使用仓库的 `deploy` 技能（`.agents/skills/deploy/`）。手动发布时先完成检查并按上文提交代码和日志。沿用生成日志时的 `$tag`，逐步检查命令结果，成功后再执行下一步。
 
 ```powershell
-git tag -a v0.x.0 -m v0.x.0
-git push origin HEAD refs/tags/v0.x.0
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-release
+if ($LASTEXITCODE -ne 0) { throw '发布日志检查失败' }
+git tag -a $tag -m $tag
+git push origin HEAD "refs/tags/$tag"
 ```
 
 `v*` tag 推送后，GitHub Actions 会运行测试、打包便携 zip 并创建 GitHub Release；tag 名含 `-`（如 `v0.2.0-beta.1`）会被标记为 prerelease，**并且不会被应用内「检查更新」提示**——预发布只能从 Release 页手动下载。

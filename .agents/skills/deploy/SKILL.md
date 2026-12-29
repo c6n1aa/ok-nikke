@@ -35,7 +35,7 @@ $tag = .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py $cha
 
 ## 提交与更新日志
 
-1. 按文件暂存并检查 `git diff --cached`，创建本次发布提交，确认 `HEAD` 正确。没有待提交改动时，直接从已确认的发布目标生成日志，单独提交新增日志，不创建空提交。
+1. 按文件暂存并检查 `git diff --cached`，创建本次发布提交，确认 `HEAD` 正确。没有待提交改动时，直接从已确认的发布目标生成日志，单独提交日志变更，不创建空提交。
 2. 脚本只读取已提交历史。为正式版和预发布版生成双语草稿。同名文件已有内容时直接审校，保留手写条目。
 
 ```powershell
@@ -53,13 +53,22 @@ if (-not (Test-Path -LiteralPath "changelog/$tag.md")) {
 Get-Content -LiteralPath "dev_tools/release-$tag.md"
 ```
 
-5. 只暂存 `changelog/$tag.md` 并核对差异。若本节第 1 步创建了尚未推送的发布提交，用 `git commit --amend --no-edit` 合入。否则单独提交日志。禁止改写已推送的提交。
+5. 正式版、beta 和 alpha 都只保留本次发布的日志。审校通过后执行以下命令。脚本复查双语正文，核对旧日志与各自标签的内容，自动删除旧版日志并暂存新旧变更。若标签缺失或内容不符，先核实原因，不强制删除。保留其他未跟踪的草稿。
+
+```powershell
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --stage-changelog
+git diff --cached
+```
+
+6. 确认暂存区只有本次日志及旧日志的删除。若本节第 1 步创建了尚未推送的发布提交，用 `git commit --amend --no-edit` 合入。否则单独提交日志。禁止改写已推送的提交。
 
 ## 打标签与推送
 
-逐步执行并验证。先检查 `git show --stat HEAD` 及 `git show "HEAD:changelog/$tag.md"`，确认提交和日志正确后再创建带注释标签。
+逐步执行并验证。先检查 `git show --stat HEAD` 及 `git show "HEAD:changelog/$tag.md"`。运行 `--check-release` 确认提交中只有本次发布的双语版本日志，通过后再创建带注释标签。
 
 ```powershell
+.\.venv\Scripts\python.exe .github\scripts\release_notes.py --tag $tag --check-release
+if ($LASTEXITCODE -ne 0) { throw '发布日志检查失败' }
 git tag -a $tag -m $tag
 git rev-parse HEAD "refs/tags/$tag^{commit}"
 ```

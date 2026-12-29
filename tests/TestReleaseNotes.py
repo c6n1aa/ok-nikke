@@ -215,6 +215,63 @@ class TestGitBacked(unittest.TestCase):
         self.assertNotIn('下载说明', text)
         self.assertLess(text.index('### 更新日志'), text.index('### Release Notes'))
 
+    def test_stage_changelog_rotates_notes_and_preserves_tagged_text(self):
+        folder = self.root / 'changelog'
+        folder.mkdir()
+        (folder / 'v0.1.0.md').write_text('- 旧版手写日志\n', encoding='utf-8')
+        (folder / 'README.md').write_text('keep', encoding='utf-8')
+        self.git('add', 'changelog')
+        self.commit_all('feat: first')
+        self.git('tag', 'v0.1.0')
+        draft = folder / 'v0.3.0.md'
+        draft.write_text('unpublished draft', encoding='utf-8')
+        previous = 'v0.1.0'
+        for tag in ('v0.2.0-alpha.1', 'v0.2.0-beta.1', 'v0.2.0'):
+            args = ['--root', str(self.root), '--tag', tag]
+            current = folder / f'{tag}.md'
+            current.write_text(f'### 更新日志\n修复 {tag}\n### Release Notes\nFixed {tag}', encoding='utf-8-sig')
+            release_notes.main([*args, '--check-bilingual'])
+            release_notes.build_body(self.root, tag, 'o/r')
+            self.assertTrue((folder / f'{previous}.md').exists())
+            for _ in range(2):
+                self.assertEqual(0, release_notes.main([*args, '--stage-changelog']))
+            self.assertFalse((folder / f'{previous}.md').exists())
+            self.assertEqual(draft.read_text(), 'unpublished draft')
+            self.assertEqual(release_notes.run_git(self.root, 'ls-files').splitlines(),
+                             ['changelog/README.md', f'changelog/{tag}.md'])
+            self.commit_all('chore: release')
+            self.assertEqual(0, release_notes.main([*args, '--check-release']))
+            self.git('tag', tag)
+            previous = tag
+        self.assertIn('旧版手写日志', release_notes.build_body(self.root, 'v0.1.0', 'o/r'))
+
+    def test_cleanup_requires_reviewed_notes_and_unchanged_tagged_history(self):
+        folder = self.root / 'changelog'
+        folder.mkdir()
+        old = folder / 'v0.1.0.md'
+        old.write_bytes(b'original')
+        self.git('add', 'changelog')
+        self.commit_all('feat: first')
+        self.git('tag', 'v0.1.0')
+        tag = 'v0.2.0'
+        current = folder / f'{tag}.md'
+        with self.assertRaises(ValueError):
+            release_notes.stage_changelog(self.root, tag)
+        current.write_bytes(b'draft')
+        with self.assertRaises(ValueError):
+            release_notes.stage_changelog(self.root, tag)
+        self.assertEqual(old.read_bytes(), b'original')
+        current.write_text('### 更新日志\n修复\n### Release Notes\nFixed', encoding='utf-8')
+        old.write_bytes(b'edited')
+        with self.assertRaisesRegex(ValueError, '不一致'):
+            release_notes.stage_changelog(self.root, tag)
+        self.assertEqual(old.read_bytes(), b'edited')
+        self.assertEqual(release_notes.run_git(self.root, 'diff', '--cached', '--name-only'), '')
+        self.git('add', 'changelog')
+        self.commit_all('chore: keep both logs')
+        with self.assertRaisesRegex(ValueError, '只保留'):
+            release_notes.check_release(self.root, tag)
+
     def test_reviewed_log_survives_packaging_and_cnb_body_without_duplicate_titles(self):
         self.commit_all('fix(about): raw commit summary')
         tag = 'v0.2.0-beta.1'

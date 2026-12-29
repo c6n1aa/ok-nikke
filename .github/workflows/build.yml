@@ -33,6 +33,9 @@ jobs:
       - name: Verify dependencies and run static checks
         uses: ./.github/actions/check
 
+      - name: Verify the release commit contains only this version's notes
+        run: python .github\scripts\release_notes.py --tag "$env:GITHUB_REF_NAME" --check-release
+
       - name: Run tests
         run: ./run_tests.ps1
         timeout-minutes: 20
@@ -101,7 +104,8 @@ jobs:
 
       - name: Generate release notes
         run: |
-          python .github\scripts\release_notes.py --tag ${{ github.ref_name }} --repo ${{ github.repository }} --out release_notes.md
+          python .github\scripts\release_notes.py --tag "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --out release_notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate release notes' }
           Get-Content release_notes.md
 
       - name: Sync to CNB mirror

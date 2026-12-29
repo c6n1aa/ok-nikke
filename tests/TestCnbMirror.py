@@ -44,7 +44,6 @@ class TestCnbMirror(unittest.TestCase):
         (self.source / 'obsolete.txt').unlink()
         (self.source / 'uv.lock').write_bytes(b'locked')
         (self.source / 'changelog').mkdir()
-        (self.source / 'changelog/v1.0.0.md').write_bytes(b'original')
         (self.source / 'changelog/v1.1.0.md').write_bytes(b'handwritten')
         link = self.git(self.source, 'rev-parse', 'HEAD')
         self.release('v1.1.0', gitlink=link)
@@ -63,6 +62,9 @@ class TestCnbMirror(unittest.TestCase):
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', 'v1.1.0', '--', 'tests/images'), '')
         self.assertEqual((screenshots / 'main.png').read_bytes(), b'local fixture')
         self.assertEqual(self.git(self.remote, 'show', 'v1.1.0:changelog/v1.1.0.md'), '本次发布说明')
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', 'main', '--', 'changelog'),
+                         'changelog/v1.1.0.md')
+        self.assertEqual(self.git(self.remote, 'show', 'v1.0.0:changelog/v1.0.0.md'), '本次发布说明')
 
         def snapshot(repo):
             entries = self.git(repo, 'ls-tree', '-r', 'v1.1.0').splitlines()

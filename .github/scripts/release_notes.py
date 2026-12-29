@@ -14,6 +14,7 @@ PROJECT = 'ok-nikke'
 PACKAGE = 'ok-nikke-win32-portable.zip'
 TAG_PATTERN = 'v*'
 HANDWRITTEN_DIR = 'changelog'
+RELEASE_TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?')
 LAUNCHER_PATHS = ('launcher',)
 
 SECTION_ORDER = ('breaking', 'feat', 'fix', 'perf', 'other')
@@ -216,6 +217,35 @@ def read_handwritten(root: str | Path, tag: str) -> str | None:
     return path.read_text(encoding='utf-8-sig') if path.is_file() else None
 
 
+def version_logs(paths: str) -> list[str]:
+    return [path for path in paths.splitlines()
+            if re.fullmatch(rf'{HANDWRITTEN_DIR}/{RELEASE_TAG.pattern}\.md', path)]
+
+
+def stage_changelog(root: str | Path, tag: str) -> None:
+    if not RELEASE_TAG.fullmatch(tag) or resolve_end_ref(root, tag) != 'HEAD':
+        raise ValueError('请指定尚未发布的正式版、alpha 或 beta 标签')
+    validate_bilingual(read_handwritten(root, tag) or '')
+    current = f'{HANDWRITTEN_DIR}/{tag}.md'
+    tracked = version_logs(run_git(root, 'ls-files', '--', HANDWRITTEN_DIR))
+    old = [path for path in tracked if path != current]
+    for path in old:
+        ref = f'refs/tags/{Path(path).stem}'
+        if run_git(root, 'diff', '--name-only', ref, '--', path):
+            raise ValueError(f'{path} 与 {ref} 中的日志不一致，已停止清理')
+    if old:
+        run_git(root, 'rm', '--', *old)
+    run_git(root, 'add', '--', current)
+
+
+def check_release(root: str | Path, tag: str) -> None:
+    current = f'{HANDWRITTEN_DIR}/{tag}.md'
+    paths = run_git(root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', HANDWRITTEN_DIR)
+    if version_logs(paths) != [current]:
+        raise ValueError(f'发布提交应只保留 {current} 这一份版本日志')
+    validate_bilingual(run_git(root, 'show', f'HEAD:{current}').removeprefix('\ufeff'))
+
+
 def read_commits(root: str | Path, prev_tag: str, tag: str) -> list[Commit]:
     raw = run_git(root, 'log', '--no-merges', '--format=%s%x1f%b%x1e', f'{prev_tag}..{tag}')
     commits = []
@@ -238,12 +268,18 @@ def build_body(root: str | Path, tag: str, repo: str) -> str:
     end_ref = resolve_end_ref(root, tag)
     prev_tag = find_prev_tag(root, end_ref)
     commits = read_commits(root, prev_tag, end_ref) if prev_tag else []
+    handwritten = read_handwritten(root, tag)
+    if handwritten is None and end_ref != 'HEAD':
+        path = f'{HANDWRITTEN_DIR}/{tag}.md'
+        ref = f'refs/tags/{tag}'
+        if run_git(root, 'ls-tree', ref, '--', path):
+            handwritten = run_git(root, 'show', f'{ref}:{path}').removeprefix('\ufeff')
     return render_body(
         commits,
         tag=tag,
         prev_tag=prev_tag,
         repo=repo,
-        handwritten=read_handwritten(root, tag),
+        handwritten=handwritten,
         launcher_changed=launcher_changed(root, prev_tag, end_ref),
     )
 
@@ -268,12 +304,19 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--changelog-only', action='store_true', help='生成中英双语草稿，提交摘要须逐条翻译和核对')
     mode.add_argument('--check-bilingual', action='store_true', help='检查 changelog/<tag>.md 中的双语正文，不写文件')
+    mode.add_argument('--stage-changelog', action='store_true', help='校验并暂存新日志，自动移除并暂存旧版日志')
+    mode.add_argument('--check-release', action='store_true', help='检查 HEAD 只含本次发布的双语版本日志')
     args = parser.parse_args(argv)
 
-    if args.check_bilingual:
+    if args.check_bilingual or args.stage_changelog or args.check_release:
         try:
-            validate_bilingual(read_handwritten(args.root, args.tag) or '')
-        except ValueError as exc:
+            if args.stage_changelog:
+                stage_changelog(args.root, args.tag)
+            elif args.check_release:
+                check_release(args.root, args.tag)
+            else:
+                validate_bilingual(read_handwritten(args.root, args.tag) or '')
+        except (ValueError, RuntimeError) as exc:
             parser.error(f'{HANDWRITTEN_DIR}/{args.tag}.md: {exc}')
         return 0
 
