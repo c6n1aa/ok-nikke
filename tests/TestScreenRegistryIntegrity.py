@@ -10,20 +10,41 @@ _ROOT = Path(__file__).resolve().parents[1]
 _ASSETS = _ROOT / "assets"
 _REQUIRED = {"find_one", "find_feature", "wait_feature", "wait_click_feature", "get_box_by_name", "click_box"}
 _OPTIONAL = {"feature_exists", "_optional_box"}
+_SCREEN_METHODS = {"ensure_screen", "transition", "is_screen", "wait_screen", "assert_screen", "_back_through_screens"}
 
 
 def _task_references(source):
     for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call) or not node.args or not isinstance(node.func, ast.Attribute):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         func = node.func
         if not isinstance(func.value, ast.Name) or func.value.id != "self":
             continue
-        if func.attr not in _REQUIRED and func.attr not in _OPTIONAL:
+        if func.attr in _REQUIRED or func.attr in _OPTIONAL:
+            if not node.args:
+                continue
+            arg = node.args[0]
+            literal = arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
+            yield node.lineno, func.attr, literal
+        elif func.attr in ("transition", "ensure_screen"):
+            for kw in node.keywords:
+                if kw.arg == "click_feature" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    yield node.lineno, f"{func.attr}.click_feature", kw.value.value
+
+
+def _screen_references(source):
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
-        arg = node.args[0]
-        literal = arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
-        yield node.lineno, func.attr, literal
+        func = node.func
+        if not isinstance(func.value, ast.Name) or func.value.id != "self":
+            continue
+        if func.attr not in _SCREEN_METHODS:
+            continue
+        args = node.args if func.attr == "_back_through_screens" else node.args[:1]
+        for arg in args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                yield node.lineno, func.attr, arg.value
 
 
 def _missing_references(source, names, notices):
@@ -129,6 +150,26 @@ class TestScreenRegistryIntegrity(unittest.TestCase):
             if regions:
                 offenders[name] = regions
         self.assertEqual({}, offenders, f"以下界面把 coco 区域（box_ 前缀）当特征用了: {offenders}")
+
+    def test_task_screen_literals_exist_in_registry(self):
+        missing = []
+        for path in sorted((_ROOT / "src/tasks").rglob("*.py")):
+            source = path.read_text(encoding="utf-8-sig")
+            for line, method, screen in _screen_references(source):
+                if screen not in SCREENS:
+                    missing.append(f"{path.relative_to(_ROOT)}:{line} {method}({screen!r})")
+        self.assertEqual([], missing, "任务引用了未注册的界面:\n" + "\n".join(missing))
+
+    def test_template_asset_literals_exist(self):
+        missing = []
+        for path in sorted((_ROOT / "src").rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and node.value.startswith("assets/template/")):
+                    if not (_ROOT / node.value).is_file():
+                        missing.append(f"{path.relative_to(_ROOT)}:{node.lineno} {node.value!r}")
+        self.assertEqual([], missing, "引用了不存在的小模板文件:\n" + "\n".join(missing))
 
 
 if __name__ == '__main__':
