@@ -28,6 +28,10 @@ if __name__ == '__main__':
             sys.exit(1)
         sys.exit(0)
 
+    from src.crash_log import enable_crash_log
+
+    enable_crash_log()
+
     import ok
 
     from src.config import config

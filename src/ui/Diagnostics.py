@@ -21,6 +21,8 @@ def export_archive(root, destination, include_screenshots):
                 continue
             for file in directory.rglob("*"):
                 if file.is_file() and not file.is_symlink() and file.resolve().is_relative_to(directory.resolve()):
+                    if file.parent == root / "logs" / "crashes" and not file.stat().st_size:
+                        continue
                     archive.write(file, file.relative_to(root))
 
 

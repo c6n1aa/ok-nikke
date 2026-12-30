@@ -78,7 +78,7 @@ To connect and run dailies when the app opens, enable both switches under **Sett
 
 ## 🔒 Privacy and network access
 
-This project collects no usage statistics or crash reports and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default.
+This project collects no usage statistics and leaves the upstream framework’s analytics disabled. Image recognition and OCR run locally. Settings, task records, logs, and screenshots stay on your device by default. **Export logs** includes local crash reports. The app never uploads them automatically.
 
 - The app checks GitHub or CNB for updates at startup or on request. Opening **About** can fetch missing release notes for the selected version from the update source.
 - It fetches the official event calendar and images as needed at startup or during event tasks.
