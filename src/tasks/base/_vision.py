@@ -51,7 +51,7 @@ class VisionMixin:
 
     def find_scaled_template(self, feature_name: str, template_path: str, ref_width: int = 2560,
                              ref_height: int = 1440, **kwargs):
-        """ref_width 和 ref_height 指裁剪模板时的原图尺寸，其余匹配参数传给 find_one。"""
+        """ref_width 和 ref_height 指裁剪模板时的原图尺寸。"""
         scale = self._ref_scale(ref_width, ref_height)
         if scale <= 0:
             return None

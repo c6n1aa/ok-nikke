@@ -1,6 +1,9 @@
 import re
 import time
+from collections.abc import Callable
+from typing import Any
 
+from ok.feature.Box import Box
 from ok.task.exceptions import TaskDisabledException, WaitFailedException
 
 from src.screens import (
@@ -79,13 +82,15 @@ class NavigationMixin:
         self.log_warning(f"等待进入游戏大厅超时（{time_out}秒）。")
         return False
 
-    def _back_through_screens(self, *screens):
+    def _back_through_screens(self, *screens: str) -> None:
         for screen in screens:
             self.wait_click_feature("common_back", raise_if_not_found=True, after_sleep=1)
             self.assert_screen(screen)
 
-    def transition(self, to_screen, click_feature=None, box=None, click=None,
-                   time_out=10, wait_confirm=3, retry_click=2, after_sleep=1):
+    def transition(self, to_screen: str, click_feature: str | None = None,
+                   box: Box | str | None = None, click: Callable[[], Any] | None = None,
+                   time_out: float = 10, wait_confirm: float = 3, retry_click: int = 2,
+                   after_sleep: float = 1) -> bool:
         """入口查找、点击和到达确认共用 time_out，未确认时可能重复点击。"""
         if click is None and click_feature is None and box is None:
             raise ValueError("transition 需要提供 click_feature/box/click 之一")
@@ -115,7 +120,9 @@ class NavigationMixin:
         self.log_warning(f"界面转换失败: 目标 {to_screen}，当前 {current}")
         raise WaitFailedException(f"transition to {to_screen} failed (current: {current})")
 
-    def ensure_screen(self, name: str, wait_enter=5, entry=None, raise_on_fail=True, **transition_kwargs) -> bool:
+    def ensure_screen(self, name: str, wait_enter: float = 5,
+                      entry: Callable[[], Box | str | None] | None = None,
+                      raise_on_fail: bool = True, **transition_kwargs: Any) -> bool:
         """仅在大厅解析 entry，解析结果为 None 时返回 False，由任务决定是否跳过。"""
         on_lobby = name != "lobby" and not self.is_screen(name) and self.is_screen("lobby")
         if not on_lobby and self.wait_screen(name, time_out=wait_enter):
@@ -189,8 +196,8 @@ class NavigationMixin:
             self.log_warning(f"recover common_home failed: {e}")
         return self.wait_for_lobby(time_out=time_out, raise_if_not_found=False)
 
-    def try_step(self, step_fn, name: str = None, retries: int = 2, recover: bool = True,
-                 raise_on_fail: bool = True) -> bool:
+    def try_step(self, step_fn: Callable[[], Any], name: str | None = None, retries: int = 2,
+                 recover: bool = True, raise_on_fail: bool = True) -> bool:
         """仅包一层可从大厅重入的子流程。只捕获 WaitFailedException，忽略 step_fn 的返回值。"""
         tag = name or getattr(step_fn, "__name__", "step")
         started = time.monotonic()

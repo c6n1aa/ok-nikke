@@ -106,7 +106,7 @@ class TestScreenRecovery(TaskTestCase):
             self.task.wait_screen("未注册", time_out=1)
 
     def test_event_stage_page_keyword_tolerates_low_resolution_misreads(self):
-        keywords = SCREENS["event_stage_page"]["keywords"]
+        keywords = SCREENS["event_stage_page"].get("keywords", ())
         for text in ("活动关卡", "活动关十", "活动关"):
             self.assertTrue(any(pattern.search(text) for pattern in keywords), text)
         self.assertFalse(any(pattern.search("挑战关卡") for pattern in keywords))

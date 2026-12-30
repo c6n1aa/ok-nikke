@@ -1,5 +1,3 @@
-"""活动日历和 DoneStateMixin 共用同一游戏日边界。"""
-
 from __future__ import annotations
 
 import datetime

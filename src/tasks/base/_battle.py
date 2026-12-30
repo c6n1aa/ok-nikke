@@ -1,7 +1,8 @@
 import re
 import time
+from typing import Literal
 
-from ok.feature.Box import find_boxes_by_name
+from ok.feature.Box import Box, find_boxes_by_name
 from ok.task.exceptions import TaskDisabledException
 
 from src.screens import INTERRUPTS
@@ -12,8 +13,11 @@ class BattleMixin:
     _BATTLE_FINISH_ESC_PATTERN = re.compile(r"\bESC\b", re.IGNORECASE)
     _BATTLE_AUTO_BOXES = ("box_battle_auto_aim", "box_battle_auto_burst")
 
-    def wait_battle_finish(self, time_out=240, check_interval=3, settle_time=2, *, first_check_delay=None):
-        """返回 (结果, 确认框)，结果为 success 或 failed。超时返回 (None, None)，结算点击由任务负责。"""
+    def wait_battle_finish(
+        self, time_out: float = 240, check_interval: float = 3, settle_time: float = 2,
+        *, first_check_delay: float | None = None,
+    ) -> tuple[Literal["success", "failed"] | None, Box | None]:
+        """超时返回 (None, None)，结算点击由任务负责。"""
         deadline = time.time() + time_out
         polls = 0
         auto_checked = False

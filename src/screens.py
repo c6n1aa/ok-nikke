@@ -1,14 +1,34 @@
 """界面判定规则见 docs/screen-and-recovery.md。同优先级下，ScreenMixin.current_screen 按注册顺序匹配。"""
 
 import re
+from collections.abc import Sequence
+from typing import TypedDict
+
+
+class ScreenSpec(TypedDict, total=False):
+    features: Sequence[str]
+    any_features: Sequence[str]
+    feature_box: str | None
+    keywords: Sequence[re.Pattern[str]]
+    ocr_box: str | Sequence[float] | None
+    absent: Sequence[str]
+    priority: int
+    min_frames: int
+
+
+class InterruptSpec(TypedDict):
+    screens: Sequence[str]
+    features: Sequence[str]
+
 
 LOGIN_PAGE_PATTERN = re.compile(r"TOUCH\s+TO\s+CONTINUE", re.IGNORECASE)
 
 
-def _keyword(text):
+def _keyword(text: str) -> re.Pattern[str]:
     return re.compile(text, re.IGNORECASE)
 
-SCREENS = {
+
+SCREENS: dict[str, ScreenSpec] = {
     "lobby": {"features": ["ark", "lobby"]},
     "login_page": {"keywords": [LOGIN_PAGE_PATTERN], "ocr_box": "box_enter_game"},
     "ark": {"features": ["ark_tribe_tower", "ark_simulation_room"]},
@@ -59,7 +79,7 @@ SCREENS = {
     },
 }
 
-INTERRUPTS = {
+INTERRUPTS: InterruptSpec = {
     "screens": ["battle_sync_error"],
     "features": [],
 }
