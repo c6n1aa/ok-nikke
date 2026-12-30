@@ -73,6 +73,23 @@ class TestStartControllerForeground(unittest.TestCase):
 
         self.assertFalse(self._bring(True, _Boom()))
 
+    def test_non_admin_requests_restart_regardless_of_connection(self):
+        for connected in (True, False):
+            device = {'connected': connected, 'device': 'windows'}
+            controller = _controller()
+            with (
+                self.subTest(connected=connected),
+                patch.object(og, 'device_manager', SimpleNamespace(get_preferred_device=MagicMock(return_value=device))),
+                patch.object(start_controller_patch, 'is_admin', return_value=False),
+                patch.object(start_controller_patch, 'communicate') as communicate,
+                patch.object(controller, '_game_process_running') as running,
+                patch.object(controller, '_wait_until_device_ready', return_value=False) as wait_ready,
+            ):
+                self.assertFalse(controller.start_device())
+                communicate.restart_admin.emit.assert_called_once_with()
+                running.assert_not_called()
+                wait_ready.assert_not_called()
+
     def test_start_device_brings_to_front_after_resize(self):
         order = []
         device = {'connected': True, 'device': 'windows'}
@@ -80,6 +97,7 @@ class TestStartControllerForeground(unittest.TestCase):
         communicate = MagicMock()
         with patch.object(og, 'device_manager',
                           SimpleNamespace(get_preferred_device=lambda: device)), \
+                patch.object(start_controller_patch, 'is_admin', return_value=True), \
                 patch.object(NikkeStartController, '_wait_until_device_ready', lambda self, **kwargs: True), \
                 patch.object(NikkeStartController, '_ensure_min_game_window_size',
                              lambda self: order.append('resize')), \

@@ -132,7 +132,7 @@ class NikkeStartController(start_controller_module.StartController):
     def _connect_device(self, initial_refresh_done):
         device = og.device_manager.get_preferred_device()
         logger.info(f'start_device: {device}')
-        if device and not device['connected'] and device['device'] == 'windows' and not is_admin():
+        if device and device['device'] == 'windows' and not is_admin():
             communicate.starting_emulator.emit(True,
                                                tr('PC版本需要管理员权限，请以管理员身份重新启动本程序!'), 0)
             communicate.restart_admin.emit()

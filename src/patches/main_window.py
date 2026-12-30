@@ -1,9 +1,43 @@
-from PySide6.QtCore import QRect, Qt
+import os
+import subprocess
+import sys
+
+import pywintypes
+import win32con
+import winerror
+from ok import Logger
+from ok.ui.qt.util.app import show_info_bar
+from PySide6.QtCore import QCoreApplication, QRect, Qt
 from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import QSystemTrayIcon
-from qfluentwidgets import FluentIcon
+from qfluentwidgets import FluentIcon, MessageBox
+from win32comext.shell import shell, shellcon
 
 from src.ui.i18n import tr
+
+logger = Logger.get_logger(__name__)
+
+
+def _restart_admin(self):
+    prompt = tr("PC版本需要管理员权限，请以管理员身份重新启动本程序!")
+    dialog = MessageBox(QCoreApplication.translate("app", "Alert"), prompt, self.window())
+    if not dialog.exec():
+        return
+    try:
+        shell.ShellExecuteEx(
+            fMask=shellcon.SEE_MASK_FLAG_DDEWAIT | shellcon.SEE_MASK_FLAG_NO_UI,
+            hwnd=int(self.winId()), lpVerb="runas", lpFile=sys.executable,
+            lpParameters=subprocess.list2cmdline(sys.argv), lpDirectory=os.getcwd(), nShow=win32con.SW_HIDE,
+        )
+    except pywintypes.error as error:
+        if error.winerror == winerror.ERROR_CANCELLED:
+            logger.info("Administrator restart cancelled")
+            return
+        logger.error(f"Administrator restart failed: {error}")
+        show_info_bar(self.window(), f"{prompt}\n{error.strerror} ({error.winerror})", error=True)
+        return
+    logger.info("Elevated process launched, closing current instance")
+    self.app.quit()
 
 
 def restore_geometry(saved, default_size, minimum, screens):
@@ -98,6 +132,7 @@ def apply():
             self.apply_navigation_state()
 
     MainWindow.__init__ = init
+    MainWindow.restart_admin = _restart_admin
     MainWindow.addSubInterface = add_sub_interface
     MainWindow.on_tray_icon_activated = tray_activated
     MainWindow.set_window_size = set_window_size

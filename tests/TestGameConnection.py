@@ -1,4 +1,5 @@
 import os
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import ok.util.GlobalConfig as global_config
+import pywintypes
+import winerror
 from ok import OK, og
 from ok.core import events, start_controller
 from ok.task.task import BaseTask
@@ -22,9 +25,53 @@ from ok.util.config import Config
 from PySide6.QtWidgets import QApplication
 
 from src.config import config
+from src.patches import main_window
 from src.patches import start_controller as nikke
 from src.patches.basic_options import AUTO_DAILY_KEY, LAUNCHER_PATH_KEY
 from src.tasks.DailyTask import DailyTask
+
+
+class TestAdminRestart(unittest.TestCase):
+    def setUp(self):
+        self.main = Mock()
+        self.main.winId.return_value = 123
+        self.dialog = self.enterContext(patch.object(main_window, "MessageBox")).return_value
+        self.dialog.exec.return_value = True
+        self.launch = self.enterContext(patch.object(main_window.shell, "ShellExecuteEx"))
+        self.notice = self.enterContext(patch.object(main_window, "show_info_bar"))
+
+    def test_quits_after_elevated_launch_with_quoted_arguments(self):
+        self.launch.side_effect = lambda **kwargs: self.main.app.quit.assert_not_called()
+        with patch.object(sys, "argv", [r"D:\My Project\main.py", "--name", "a b"]):
+            MainWindow.restart_admin(self.main)
+        self.launch.assert_called_once()
+        args = self.launch.call_args.kwargs
+        self.assertEqual(args["lpVerb"], "runas")
+        self.assertEqual(args["lpFile"], sys.executable)
+        self.assertEqual(args["lpParameters"], r'"D:\My Project\main.py" --name "a b"')
+        self.assertEqual(args["lpDirectory"], os.getcwd())
+        self.assertTrue(args["fMask"] & main_window.shellcon.SEE_MASK_FLAG_DDEWAIT)
+        self.main.app.quit.assert_called_once_with()
+
+    def test_declining_confirmation_skips_elevation(self):
+        self.dialog.exec.return_value = False
+        MainWindow.restart_admin(self.main)
+        self.launch.assert_not_called()
+        self.main.app.quit.assert_not_called()
+
+    def test_cancelling_uac_keeps_window_open_without_error(self):
+        self.launch.side_effect = pywintypes.error(winerror.ERROR_CANCELLED, "ShellExecuteEx", "cancelled")
+        MainWindow.restart_admin(self.main)
+        self.launch.assert_called_once()
+        self.main.app.quit.assert_not_called()
+        self.notice.assert_not_called()
+
+    def test_launch_failure_keeps_window_open_and_reports_error(self):
+        self.launch.side_effect = pywintypes.error(winerror.ERROR_ACCESS_DENIED, "ShellExecuteEx", "denied")
+        MainWindow.restart_admin(self.main)
+        self.main.app.quit.assert_not_called()
+        self.notice.assert_called_once_with(
+            self.main.window(), "PC版本需要管理员权限，请以管理员身份重新启动本程序!\ndenied (5)", error=True)
 
 
 class TestGameConnection(unittest.TestCase):
