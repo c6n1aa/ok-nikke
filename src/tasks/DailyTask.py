@@ -183,9 +183,14 @@ class DailyTask(NikkeBaseTask):
         if issues:
             detail = tr("、").join(tr("{label}（{status}）", label=task_label(label), status=tr(status))
                                  for label, status in issues.items())
-            self.log_info(tr("日常已结束，{detail}。", detail=detail), notify=True)
+            summary = tr("日常已结束，{detail}。", detail=detail)
         else:
-            self.log_info(tr("日常完成。"), notify=True)
+            summary = tr("日常完成。")
+        if self.config.get("方舟"):
+            ark = self.get_task_by_class(ArkTask)
+            if ark is not None and (message := ark.failed_towers_message()):
+                summary += f"\n{message}"
+        self.log_info(summary, notify=True)
 
     def _run_daily(self):
         if self.config.get("收获"):
@@ -197,12 +202,6 @@ class DailyTask(NikkeBaseTask):
             if self.config.get(key):
                 self.info_set("当前步骤", key)
                 self.run_task_by_class(task_class)
-        if self.config.get("方舟"):
-            ark = self.get_task_by_class(ArkTask)
-            if ark is not None:
-                message = ark.failed_towers_message()
-                if message:
-                    self.log_info(message, notify=True)
         self.info_set("当前步骤", "领取任务奖励")
         if not self.try_step(self._daily_end_flow, name="日常收尾", raise_on_fail=False):
             self.log_warning("日常收尾流程失败，已跳过。")

@@ -289,18 +289,24 @@ class ArkTask(NikkeBaseTask):
         if self.is_done("interception", "day"):
             self.log_info("今日拦截战已完成，跳过")
             return
-        success = self.try_step(
-            lambda: self._do_interception_flow(),
-            name="拦截战",
-            raise_on_fail=False,
-        )
-        if not success:
+        completed = False
+
+        def attempt():
+            nonlocal completed
+            completed = self._do_interception_flow()
+
+        if not self.try_step(attempt, name="拦截战", raise_on_fail=False):
             self.log_warning("拦截战流程多次失败，跳过")
             return
+        if not completed:
+            self._report_result("拦截战", "未完成")
+            self.log_info("异常拦截战暂时无法快速战斗，请先手动挑战一次，再重新运行方舟任务。")
+            return
+        self._resolve_issue("拦截战")
         self.mark_done("interception", "day")
         self.log_info("拦截战任务完成")
 
-    def _do_interception_flow(self):
+    def _do_interception_flow(self) -> bool:
         self._nav_to_ark()
         self.wait_click_feature("ark_interception", raise_if_not_found=True, after_sleep=2)
         if not self.wait_until(
@@ -309,8 +315,8 @@ class ArkTask(NikkeBaseTask):
             raise WaitFailedException("点击拦截战入口后未进入拦截战界面或异常个体拦截战界面")
         if self.config.get("拦截战"):
             self._do_common_interception()
-        else:
-            self._do_anomaly_interception()
+            return True
+        return self._do_anomaly_interception()
 
     def _do_common_interception(self):
         if not self.is_screen("interception_page"):
@@ -331,7 +337,7 @@ class ArkTask(NikkeBaseTask):
             self._wait_interception_battle("common_interception_page")
         self._back_through_screens("interception_page", "ark")
 
-    def _do_anomaly_interception(self):
+    def _do_anomaly_interception(self) -> bool:
         if not self.is_screen("anomaly_interception_page"):
             self.assert_screen("interception_page")
             self.transition("anomaly_interception_page", click_feature="anomaly_interception_disable", wait_confirm=10, after_sleep=1)
@@ -339,9 +345,11 @@ class ArkTask(NikkeBaseTask):
         if enter is None or not self.wait_until(lambda: self.is_feature_enabled(enter), time_out=8, settle_time=1.5):
             self.log_info("异常个体拦截战不可进入（未解锁或次数用尽），结束")
             self._back_through_screens("ark")
-            return
+            return True
         self._match_anomaly_boss()
         self.transition("anomaly_interception_team_select_page", box="box_anomaly_interception_battle_enter", wait_confirm=10, after_sleep=1)
+        quick_only = self.config.get("只进行快速战斗")
+        quick_done = False
         while True:
             quick = self.get_box_by_name("box_anomaly_interception_quick_battle_feature")
             if quick is not None and self.is_feature_enabled(quick):
@@ -353,9 +361,9 @@ class ArkTask(NikkeBaseTask):
                     self.click_box(max_btn, after_sleep=1)
                 self.click_box("box_custom_quick_battle_start", after_sleep=1)
                 self._wait_interception_battle("anomaly_interception_team_select_page")
+                quick_done = True
                 continue
-            if self.config.get("只进行快速战斗"):
-                self.log_info("快速战斗不可用且只进行快速战斗已开启，结束异常个体拦截战")
+            if quick_only:
                 break
             start = self.get_box_by_name("box_anomaly_interception_start_battle_feature")
             if start is None or not self.is_feature_enabled(start):
@@ -365,6 +373,7 @@ class ArkTask(NikkeBaseTask):
             self.click_box(start, after_sleep=10)
             self._wait_interception_battle("anomaly_interception_team_select_page")
         self._back_through_screens("anomaly_interception_page", "ark")
+        return not quick_only or quick_done
 
     def _match_anomaly_boss(self):
         boss = self.config.get("BOSS选择")

@@ -605,6 +605,23 @@ class TestGuiWorkbench(unittest.TestCase):
         self.assertFalse(event.config["_execution_states"])
         dialog.deleteLater()
 
+    def test_pending_interception_uses_daily_summary_and_progress(self):
+        daily = self.state.daily
+        ark = self.state.tasks["方舟"]
+        ark.config.update({"拦截战": False, "异常拦截战": True, "只进行快速战斗": True})
+        with patch.object(daily, "ensure_screen", return_value=True), \
+                patch.object(daily, "_run_daily", side_effect=ark._do_interception), \
+                patch.object(ark, "_do_interception_flow", return_value=False), \
+                patch.object(ark, "log_info") as ark_log, patch.object(daily, "log_info") as daily_log:
+            daily.run()
+        self.assertFalse(any(c.kwargs.get("notify") for c in ark_log.call_args_list))
+        notices = [c.args[0] for c in daily_log.call_args_list if c.kwargs.get("notify")]
+        self.assertEqual(["日常已结束，拦截战（未完成）。"], notices)
+        communicate.task_done.emit(daily)
+        progress = self.home.workbench.progress
+        self.assertIn("未完成", progress.title.text())
+        self.assertEqual("拦截战", progress.detail.text())
+
     def test_passive_ending_is_cleared_by_next_run(self):
         task = self.state.daily
         task.info["模拟室"] = "未完成"

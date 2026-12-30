@@ -249,6 +249,7 @@ class TestArkTask(_DebugOffTestCase):
                 patch.object(self.task, "_under_daily", return_value=True), \
                 patch.object(self.task, "log_info") as log_mock:
             self.task.run()
+        self.assertTrue(self.task.is_done("tribe_tower", "day"))
         notify_calls = [c for c in log_mock.call_args_list if c.kwargs.get("notify")]
         self.assertEqual(0, len(notify_calls))
 
@@ -914,7 +915,7 @@ class TestDailyTaskArkIntegration(_DebugOffTestCase):
 
     config = config
 
-    def test_daily_runs_ark_and_notifies_after_all(self):
+    def test_daily_includes_failed_towers_in_final_notification(self):
         from ok.test import ok
 
         from src.tasks.DailyTask import DailyTask
@@ -928,19 +929,22 @@ class TestDailyTaskArkIntegration(_DebugOffTestCase):
 
         def fake_run_task_by_class(cls):
             if cls is ArkTask:
-                ark.failed_towers = [1, 4]
+                ark.failed_towers = [1, 4, 1]
+                if pending:
+                    ark._report_result("拦截战", "未完成")
 
-        with patch.object(daily, "ensure_screen", return_value=True), \
-                patch.object(daily, "run_task_by_class", side_effect=fake_run_task_by_class), \
-                patch.object(daily, "get_task_by_class", return_value=ark), \
-                patch.object(daily, "_daily_end_flow"), \
-                patch.object(daily, "log_info") as log_mock:
-            daily.run()
-        notify_calls = [c for c in log_mock.call_args_list if c.kwargs.get("notify")]
-        self.assertEqual(2, len(notify_calls))
-        self.assertIn("极乐净土", notify_calls[0].args[0])
-        self.assertIn("朝圣者", notify_calls[0].args[0])
-        self.assertEqual("日常完成。", notify_calls[1].args[0])
+        for pending in (False, True):
+            with self.subTest(pending=pending), \
+                    patch.object(daily, "ensure_screen", return_value=True), \
+                    patch.object(daily, "run_task_by_class", side_effect=fake_run_task_by_class), \
+                    patch.object(daily, "get_task_by_class", return_value=ark), \
+                    patch.object(daily, "_daily_end_flow"), \
+                    patch.object(daily, "log_info") as log_mock:
+                daily.run()
+                notices = [c.args[0] for c in log_mock.call_args_list if c.kwargs.get("notify")]
+                summary = "日常已结束，拦截战（未完成）。" if pending else "日常完成。"
+                self.assertEqual([f"{summary}\n今日企业塔战斗失败：极乐净土、朝圣者/超标准，请手动处理"], notices)
+                self.assertEqual(("拦截战",) if pending else (), daily.last_issues)
 
 
 class TestEnsureLobby(_DebugOffTestCase):
@@ -1940,20 +1944,58 @@ class TestArkTaskInterception(_DebugOffTestCase):
     def test_anomaly_flow_unavailable_returns_to_ark(self):
         self.task.config["异常拦截战"] = True
         enter = Box(3, 3, 10, 10, confidence=1, name="box_anomaly_interception_battle_enter")
-        with patch.object(self.task, "is_screen", return_value=True), \
+        with patch.object(self.task, "_nav_to_ark"), \
+                patch.object(self.task, "wait_click_feature"), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "get_box_by_name", return_value=enter), \
-                patch.object(self.task, "wait_until", return_value=False) as wait_mock, \
+                patch.object(self.task, "wait_until", side_effect=[True, False]) as wait_mock, \
                 patch.object(self.task, "is_feature_enabled", return_value=False), \
                 patch.object(self.task, "_back_through_screens") as back_mock, \
                 patch.object(self.task, "_match_anomaly_boss", side_effect=AssertionError("不可进入时不应匹配BOSS")), \
                 patch.object(self.task, "transition", side_effect=AssertionError("不可进入时不应进入队伍选择")):
-            self.task._do_anomaly_interception()
-            entry_available = wait_mock.call_args_list[0].args[0]()
-        wait_mock.assert_called_once()
-        self.assertEqual(8, wait_mock.call_args_list[0].kwargs["time_out"])
-        self.assertEqual(1.5, wait_mock.call_args_list[0].kwargs["settle_time"])
+            self.task._do_interception()
+            entry_available = wait_mock.call_args.args[0]()
+        self.assertTrue(self.task.is_done("interception", "day"))
+        self.assertEqual(8, wait_mock.call_args.kwargs["time_out"])
+        self.assertEqual(1.5, wait_mock.call_args.kwargs["settle_time"])
         self.assertFalse(entry_available)
         back_mock.assert_called_once_with("ark")
+
+    def test_anomaly_quick_only_stays_pending_until_rerun_after_manual_battle(self):
+        self.task.config["异常拦截战"] = True
+        self.task.config["只进行快速战斗"] = True
+        enter = Box(3, 3, 10, 10, confidence=1, name="box_anomaly_interception_battle_enter")
+        quick = Box(4, 4, 10, 10, confidence=1, name="box_anomaly_interception_quick_battle_feature")
+        with patch.object(self.task, "_nav_to_ark"), \
+                patch.object(self.task, "wait_click_feature") as entry, \
+                patch.object(self.task, "is_screen", return_value=True), \
+                patch.object(self.task, "get_box_by_name", side_effect=[enter, quick, enter, quick, quick]), \
+                patch.object(self.task, "wait_until", side_effect=[True, True, True, True]), \
+                patch.object(self.task, "is_feature_enabled", side_effect=[False, True, False]), \
+                patch.object(self.task, "_match_anomaly_boss"), \
+                patch.object(self.task, "transition"), \
+                patch.object(self.task, "_select_anomaly_team_if_configured"), \
+                patch.object(self.task, "wait_feature"), \
+                patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "_wait_interception_battle") as battle, \
+                patch.object(self.task, "click_box") as click, \
+                patch.object(self.task, "_back_through_screens") as back, \
+                patch.object(self.task, "log_info") as log, self.task._collect_issues() as issues:
+            self.task._do_interception()
+            entry.assert_called_once()
+            click.assert_not_called()
+            back.assert_called_once_with("anomaly_interception_page", "ark")
+            self.assertFalse(self.task.is_done("interception", "day"))
+            self.assertFalse(self.task.is_completed())
+            self.assertEqual({"拦截战": "未完成"}, issues)
+            self.assertFalse(any(c.kwargs.get("notify") for c in log.call_args_list))
+            self.assertTrue(any("手动挑战一次" in c.args[0] for c in log.call_args_list))
+
+            self.task._do_interception()
+        battle.assert_called_once_with("anomaly_interception_team_select_page")
+        self.assertTrue(self.task.is_completed())
+        self.assertEqual({}, issues)
+        self.assertNotIn("拦截战", self.task.info)
 
     def test_anomaly_flow_quick_then_quick_only_ends(self):
         self.task.config["异常拦截战"] = True
@@ -1961,9 +2003,11 @@ class TestArkTaskInterception(_DebugOffTestCase):
         enter = Box(3, 3, 10, 10, confidence=1, name="box_anomaly_interception_battle_enter")
         quick = Box(4, 4, 10, 10, confidence=1, name="box_anomaly_interception_quick_battle_feature")
         max_btn = Box(5, 5, 10, 10, confidence=1, name="custom_quick_battle_max")
-        with patch.object(self.task, "is_screen", return_value=True), \
+        with patch.object(self.task, "_nav_to_ark"), \
+                patch.object(self.task, "wait_click_feature"), \
+                patch.object(self.task, "is_screen", return_value=True), \
                 patch.object(self.task, "get_box_by_name", side_effect=[enter, quick, quick]), \
-                patch.object(self.task, "wait_until", return_value=True) as wait_mock, \
+                patch.object(self.task, "wait_until", side_effect=[True, True]), \
                 patch.object(self.task, "is_feature_enabled", side_effect=[True, False]), \
                 patch.object(self.task, "_match_anomaly_boss"), \
                 patch.object(self.task, "transition"), \
@@ -1972,9 +2016,12 @@ class TestArkTaskInterception(_DebugOffTestCase):
                 patch.object(self.task, "find_one", return_value=max_btn) as find_mock, \
                 patch.object(self.task, "click_box") as click_mock, \
                 patch.object(self.task, "_wait_interception_battle") as battle_mock, \
-                patch.object(self.task, "_back_through_screens") as back_mock:
-            self.task._do_anomaly_interception()
-        wait_mock.assert_called_once()
+                patch.object(self.task, "_back_through_screens") as back_mock, \
+                patch.object(self.task, "log_info") as log, self.task._collect_issues() as issues:
+            self.task._do_interception()
+        self.assertTrue(self.task.is_done("interception", "day"))
+        self.assertEqual({}, issues)
+        self.assertFalse(any(c.kwargs.get("notify") for c in log.call_args_list))
         team_mock.assert_called_once()
         assert_called_once_semantic(page_mock, "custom_quick_battle_page", raise_if_not_found=True, vertical_variance=0.03)
         assert_called_once_semantic(find_mock, "custom_quick_battle_max", vertical_variance=0.03, threshold=0.75)
