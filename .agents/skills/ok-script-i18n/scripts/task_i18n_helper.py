@@ -122,7 +122,7 @@ def find_duplicate_msgids(po):
 
 
 def needs_space_stripped_entries(po_path):
-    """与 ok.core.translation.duplicate_spaced_msgids 一致，为英文 OCR 补充去空格的查找键。"""
+    """沿用 ok.core.translation.duplicate_spaced_msgids 的规则，为英文 UI 和 OCR 词典补充去空格的查找键。"""
     return any(part.startswith("en") for part in os.path.normpath(po_path).split(os.sep))
 
 
