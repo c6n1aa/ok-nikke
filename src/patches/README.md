@@ -17,6 +17,14 @@
 
 包装 `ok.feature.FeatureSet.load_json`，只在读取本项目的 `assets/coco_annotations.json` 时按文件名和原图尺寸归并内存中的标注引用。保留原始图像表和磁盘文件。框架仍按需加载，切换分辨率时由框架重建裁片。通过 `template_matching.feature_processor` 把纯白定位框改为单像素的只读广播视图，保留尺寸、像素和坐标。其他特征保持原数组。
 
+### wgc.py
+
+普通 WGC 截图按 D3D 映射的行跨度读取 BGRA 像素，在解除映射前复制成连续数组。避免逐帧转换 ctypes 指针产生循环引用，保留框架的帧请求、同步和资源释放流程。HDR 和 BitBlt 不受影响。
+
+### qt_gc.py
+
+仅在 Qt 的 `App.exec()` 期间暂停 Python 自动循环回收，防止 WGC 等后台线程在分配对象时触发循环回收并销毁界面对象。Qt 主线程每秒检查一次 Python 3.12 的分代计数，超过阈值时执行回收。退出事件循环时恢复原状态。引用计数和无界面模式保持不变。
+
 ### basic_options.py
 
 包装 `ok.util.GlobalConfig.create_basic_options`，为「设置 → 启动与连接」提供启动器路径和两个独立的启动开关。开关默认关闭，文件选择器默认打开桌面。

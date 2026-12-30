@@ -13,6 +13,7 @@ def apply_all():
         notification_tab,
         ocr_idle,
         ocr_threads,
+        qt_gc,
         runtime,
         settings_tab,
         start_controller,
@@ -20,9 +21,12 @@ def apply_all():
         startup_splash,
         tasks_tab,
         template_memory,
+        wgc,
     )
 
     template_memory.apply()
+    wgc.apply()
+    qt_gc.apply()
     basic_options.apply()
     notification_tab.apply()
     runtime.apply()
