@@ -6,7 +6,6 @@ from qfluentwidgets import BodyLabel, FluentIcon, PrimaryPushButton
 from src.tasks.MyOneTimeTask import MyOneTimeTask
 
 
-# 控件参考 https://github.com/zhiyiYo/PyQt-Fluent-Widgets
 class MyTab(CustomTab):
     def __init__(self):
         super().__init__()
