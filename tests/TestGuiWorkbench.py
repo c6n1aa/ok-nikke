@@ -605,6 +605,40 @@ class TestGuiWorkbench(unittest.TestCase):
         self.assertFalse(event.config["_execution_states"])
         dialog.deleteLater()
 
+    def test_standalone_tasks_notify_once_on_completion(self):
+        for task in self.state.tasks.values():
+            with self.subTest(task=task.name), patch.object(task, "notification") as notify:
+                communicate.task_done.emit(task)
+                self.state.sync()
+                notify.assert_called_once_with(f"{task.name} · 已结束", tray=True, error=False)
+
+    def test_standalone_notification_reports_issues_and_errors(self):
+        task = self.state.tasks["前哨基地"]
+        task.info.update({"派遣": "执行失败", "咨询": "未完成", "突发剧情": "已跳过"})
+        with patch.object(task, "notification") as notify:
+            communicate.task_done.emit(task)
+            notify.assert_called_once_with("前哨基地 · 已结束 · 部分项目未完成\n派遣（执行失败）、咨询（未完成）",
+                                           tray=True, error=False)
+            notify.reset_mock()
+            task.info.clear()
+            task.info["Error"] = "未进入前哨基地"
+            communicate.task_done.emit(task)
+            notify.assert_called_once_with("前哨基地 · 执行失败", tray=True, error=True)
+
+    def test_daily_subtask_and_stop_do_not_send_completion_notifications(self):
+        daily = self.state.daily
+        task = self.state.tasks["商店"]
+        with patch.object(task, "notification") as notify, patch.object(daily, "notification") as daily_notify, \
+                patch.object(task, "run") as run:
+            daily.run_task_by_class(type(task))
+            run.assert_called_once_with()
+            communicate.task_done.emit(daily)
+            daily_notify.assert_not_called()
+            notify.assert_not_called()
+            self.state._stopping = task
+            communicate.task_done.emit(task)
+            notify.assert_not_called()
+
     def test_pending_interception_uses_daily_summary_and_progress(self):
         daily = self.state.daily
         ark = self.state.tasks["方舟"]

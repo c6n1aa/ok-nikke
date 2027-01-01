@@ -300,6 +300,14 @@ class TaskState(QObject):
 
     def finished(self, task):
         self._record(task, done=True)
+        if task in self.tasks.values() and self.outcome != "已停止":
+            message = f"{task_label(task.name)} · {tr(self.outcome)}"
+            if self.issues:
+                message += "\n" + tr("、").join(
+                    tr("{label}（{status}）", label=task_label(key), status=tr(self.info[key]))
+                    for key in self.issues
+                )
+            task.notification(message, tray=True, error=self.outcome == "执行失败")
         self._calendar_at = 0
         self.sync()
 

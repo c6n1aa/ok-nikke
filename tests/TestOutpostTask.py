@@ -267,10 +267,22 @@ class TestOutpostTaskDispatch(_DebugOffTestCase):
         self.task.config["咨询"] = False
         self.task.clear_done_all()
 
-    def _run_flow(self, enabled_side_effect):
+    def test_dispatch_claim_all_is_not_login_reward(self):
+        with patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "_find_daily_login_claim_all", return_value=_text_box("全部领取")), \
+                patch.object(self.task, "ocr", return_value=[_text_box("派遣公告栏")]) as ocr, \
+                patch.object(self.task, "is_feature_enabled") as enabled, \
+                patch.object(self.task, "click_box") as click, patch.object(self.task, "sleep"):
+            self.assertFalse(self.task._close_daily_login_popup())
+        self.assertEqual("box_bulletin_board_title", ocr.call_args.kwargs["box"])
+        enabled.assert_not_called()
+        click.assert_not_called()
+
+    def _run_flow(self, enabled_side_effect, *, titles=None):
         with patch.object(self.task, "_nav_to_outpost") as nav_mock, \
                 patch.object(self.task, "wait_click_feature") as click_mock, \
-                patch.object(self.task, "wait_ocr", return_value=[_text_box("派遣公告栏")]) as ocr_mock, \
+                patch.object(self.task, "wait_ocr", side_effect=titles,
+                             return_value=[_text_box("派遣公告栏")]) as ocr_mock, \
                 patch.object(self.task, "get_box_by_name", side_effect=lambda name: _named_box(name)), \
                 patch.object(self.task, "is_feature_enabled", side_effect=enabled_side_effect), \
                 patch.object(self.task, "click_box") as click_box_mock, \
@@ -282,7 +294,7 @@ class TestOutpostTaskDispatch(_DebugOffTestCase):
 
     def test_flow_claim_then_send(self):
         nav_mock, click_mock, ocr_mock, click_box_mock, dismiss_mock, assert_mock = \
-            self._run_flow([True, True])
+            self._run_flow([True, False, True, False])
         clicked_boxes = [c.args[0].name for c in click_box_mock.call_args_list]
         self.assertEqual(["box_bulletin_board_claim_feature", "box_bulletin_board_send_all_feature"],
                          clicked_boxes)
@@ -293,6 +305,15 @@ class TestOutpostTaskDispatch(_DebugOffTestCase):
         nav_mock.assert_called_once()
         assert_called_once_semantic(assert_mock, "outpost")
         self.assertEqual("box_bulletin_board_title", ocr_mock.call_args.kwargs["box"].name)
+
+    def test_dispatch_rejects_board_lost_after_claim(self):
+        with self.assertRaises(WaitFailedException):
+            self._run_flow([True, False], titles=[[_text_box("派遣公告栏")], WaitFailedException()])
+
+    def test_dispatch_rejects_unfinished_actions(self):
+        for states in ([True, True], [False, True, True]):
+            with self.subTest(states=states), self.assertRaises(WaitFailedException):
+                self._run_flow(states)
 
     def test_flow_no_claim_no_send(self):
         nav_mock, click_mock, _, click_box_mock, dismiss_mock, assert_mock = \
@@ -307,7 +328,7 @@ class TestOutpostTaskDispatch(_DebugOffTestCase):
 
     def test_flow_claim_only(self):
         nav_mock, click_mock, _, click_box_mock, dismiss_mock, _ = \
-            self._run_flow([True, False])
+            self._run_flow([True, False, False])
         self.assertEqual(["box_bulletin_board_claim_feature"],
                          [c.args[0].name for c in click_box_mock.call_args_list])
         self.assertEqual(["bulletin_board", "bulletin_board_windows_close"],

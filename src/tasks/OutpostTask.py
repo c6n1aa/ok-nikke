@@ -127,22 +127,34 @@ class OutpostTask(NikkeBaseTask):
         self.mark_done("bulletin_board", "day")
         self.log_info("派遣任务完成")
 
+    def _other_claim_all_panel_present(self):
+        return bool(self.ocr(box="box_bulletin_board_title", match=_DISPATCH_BOARD_TITLE_PATTERN))
+
     def _dispatch_flow(self):
         self._nav_to_outpost()
         self.wait_click_feature("bulletin_board", raise_if_not_found=True, after_sleep=1)
         title_box = self._box_or_fail("box_bulletin_board_title")
         self.wait_ocr(box=title_box, match=_DISPATCH_BOARD_TITLE_PATTERN, time_out=10,
                       raise_if_not_found=True)
-        claim_box = self._optional_box("box_bulletin_board_claim_feature")
-        if claim_box is not None and self.is_feature_enabled(claim_box):
+        claim_box = self._box_or_fail("box_bulletin_board_claim_feature")
+        if self.is_feature_enabled(claim_box):
             self.click_box(claim_box, after_sleep=1)
-            self.dismiss_all_popups(time_out=10)
-        send_box = self._optional_box("box_bulletin_board_send_all_feature")
-        if send_box is not None and self.is_feature_enabled(send_box):
+            if not self.dismiss_all_popups(time_out=10):
+                raise WaitFailedException("派遣奖励弹窗未关闭")
+            self.wait_ocr(box=title_box, match=_DISPATCH_BOARD_TITLE_PATTERN, time_out=5,
+                          raise_if_not_found=True)
+            if self.is_feature_enabled(claim_box):
+                raise WaitFailedException("派遣奖励仍可领取")
+        send_box = self._box_or_fail("box_bulletin_board_send_all_feature")
+        if self.is_feature_enabled(send_box):
             self.click_box(send_box, after_sleep=1)
             self.wait_click_feature("bulletin_board_send_all_confirm", raise_if_not_found=True,
                                     after_sleep=1)
-        self.wait_click_feature("bulletin_board_windows_close", raise_if_not_found=False,
+            self.wait_ocr(box=title_box, match=_DISPATCH_BOARD_TITLE_PATTERN, time_out=5,
+                          raise_if_not_found=True)
+            if self.is_feature_enabled(send_box):
+                raise WaitFailedException("确认后仍可全部派遣")
+        self.wait_click_feature("bulletin_board_windows_close", raise_if_not_found=True,
                                 after_sleep=1)
         self.assert_screen("outpost", time_out=10)
 

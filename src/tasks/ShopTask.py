@@ -196,7 +196,7 @@ class ShopTask(NikkeBaseTask):
             self.log_warning("资金不足，停止当前商店购买。")
             self.wait_click_feature("shop_buy_close", box=self.get_box_by_name("box_shop_buy_close"), time_out=3, raise_if_not_found=True, after_sleep=1)
             return False
-        if result == "reward" and not self.dismiss_all_popups(time_out=3, wait_for_popup=True):
+        if not self.dismiss_all_popups(time_out=3, wait_for_popup=True):
             raise WaitFailedException("购买奖励遮罩未确认关闭")
         self._purchase_pending = False
         self.next_frame()

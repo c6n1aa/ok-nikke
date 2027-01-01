@@ -165,6 +165,29 @@ class TestShopTask(TaskTestCase):
             self.assertEqual("sold", self.task._purchase_result(None))
             self.assertEqual("reward", self.task._purchase_result(None))
 
+    def test_sold_waits_for_delayed_reward_before_next_shop(self):
+        wait, find, click = self._patch_dialog_present()
+        with patch.object(self.task, "click"), wait, find, click as confirm, \
+                patch.object(self.task, "_wait_outcome", return_value="sold"), \
+                patch.object(self.task, "_try_close_one_popup", side_effect=[False, True, False]) as close, \
+                patch.object(self.task, "sleep") as sleep, patch.object(self.task, "next_frame"):
+            self.assertTrue(self.task._buy_cell("shop_buy_confirm", row=1, col=1))
+        sleep.assert_called_once_with(1)
+        self.assertEqual(3, close.call_count)
+        confirm.assert_called_once()
+        self.assertFalse(self.task._purchase_pending)
+
+    def test_sold_with_blocked_reward_prevents_resubmission(self):
+        from ok.task.exceptions import WaitFailedException
+        wait, find, click = self._patch_dialog_present()
+        with patch.object(self.task, "click"), wait, find, click as confirm, \
+                patch.object(self.task, "_wait_outcome", return_value="sold"), \
+                patch.object(self.task, "dismiss_all_popups", return_value=False):
+            with self.assertRaises(WaitFailedException):
+                self.task._buy_cell("shop_buy_confirm", row=1, col=1)
+        confirm.assert_called_once()
+        self.assertTrue(self.task._purchase_pending)
+
     def test_unconfirmed_purchase_prevents_retry(self):
         from ok.task.exceptions import WaitFailedException
         wait, find, click = self._patch_dialog_present()
