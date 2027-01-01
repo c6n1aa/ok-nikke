@@ -31,4 +31,6 @@ description: 在 ok-nikke 中新建、修改、排查或测试自动化任务。
 
 ## 离线测试
 
+涉及模板、OCR、按钮判态或点击定位的改动，按[多分辨率验证](../../../docs/screen-and-recovery.md#多分辨率验证)逐档回放受影响的流程。说明各档结果，缺少截图时列出未验证的状态。
+
 在 `tests/TestXxxTask.py` 继承 `ok.test.TaskTestCase`，设置 `task_class`，用 `self.set_image()` 固定画面。参考 `tests/TestShopTask.py` 和 `tests/TestArkTask.py`。按变更覆盖成功、跳过、失败、已完成跳过及恢复分支，检查点击参数与完成标记。按根目录 AGENTS.md 隔离外部操作和测试进程。

@@ -25,7 +25,7 @@ class TestScreenRecovery(TaskTestCase):
 
     def test_global_screens_registry_matches_migrated_specs(self):
         expected = {
-            "lobby": {"features": ["ark", "lobby"]},
+            "lobby": {"features": ["ark", "lobby"], "absent": ["bonus_gacha_popup"]},
             "login_page": {"keywords": [LOGIN_PAGE_PATTERN], "ocr_box": "box_enter_game"},
             "ark": {"features": ["ark_tribe_tower", "ark_simulation_room"]},
             "tribe_tower": {"features": ["tribe_tower_mark"]},
@@ -40,6 +40,8 @@ class TestScreenRecovery(TaskTestCase):
             "coop_nikke_select_page": {"features": ["coop_nikke_select_page"]},
             "solo_raid_page": {"features": ["solo_raid_page"]},
             "solo_raid_battle_team_select_page": {"features": ["solo_raid_battle_team_select_page"]},
+            "raid_rush_page": {"features": ["raid_rush_page"]},
+            "raid_rush_checkin_page": {"features": ["raid_rush_checkin_page"]},
             "arena": {"features": ["arena_page"]},
             "rookie_arena": {"features": ["rookie_arena_page"]},
             "special_arena": {"features": ["special_arena_page"]},

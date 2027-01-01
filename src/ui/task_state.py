@@ -10,6 +10,7 @@ from src import event_calendar
 from src.patches.basic_options import AUTO_DAILY_KEY, LAUNCHER_PATH_KEY
 from src.patches.runtime import _FOCUS_GUARD
 from src.tasks.DailyTask import DailyTask
+from src.tasks.RaidTask import RAID_MODES
 from src.ui.i18n import task_info_text, task_label, tr
 
 
@@ -62,7 +63,7 @@ def interception_mode(config):
     return "特殊" if config["拦截战"] else "不执行"
 
 
-RAID_TYPES = {"协同作战": "CooperationEvent", "个人突袭": "SoloRaid"}
+RAID_TYPES = {label: event_type for label, (_, event_type) in RAID_MODES.items()}
 
 
 def raid_window(snapshot, key):

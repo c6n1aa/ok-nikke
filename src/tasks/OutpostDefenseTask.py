@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from ok.feature.Box import Box
 from ok.task.exceptions import WaitFailedException
 
 from src.tasks.NikkeBaseTask import NikkeBaseTask
@@ -13,6 +14,8 @@ from src.tasks.NikkeBaseTask import NikkeBaseTask
 
 class OutpostDefenseTask(NikkeBaseTask):
     done_keys = {"outpost_defense": "day"}
+    _WIPE_ENTRY_X_VARIANCE = 0.015
+    _WIPE_FREE_LABEL = re.compile(r"进行歼灭|進行殲滅|Wipe\s*Out|一括掃討|無料|免费|免費|Free", re.I)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -71,10 +74,19 @@ class OutpostDefenseTask(NikkeBaseTask):
         if not self.dismiss_all_popups(time_out=5):
             raise WaitFailedException("歼灭奖励弹窗未确认关闭")
 
+    @staticmethod
+    def _visible_wipe_entry(area):
+        # 二级弹窗下的背景盾牌仍能通过归一化模板匹配。
+        return area if area.size and np.median(area) >= 140 else np.zeros_like(area)
+
+    def _wait_wipe_entry(self):
+        return self.wait_feature("outpost_defense_wipe_out", horizontal_variance=self._WIPE_ENTRY_X_VARIANCE,
+                                 frame_processor=self._visible_wipe_entry, time_out=10, raise_if_not_found=True)
+
     def _wipe_out_free(self):
         self._open_wipe_out_dialog()
         self.click_box("box_wipe_out_close", raise_if_not_found=True, after_sleep=1)
-        self.wait_feature("outpost_defense_wipe_out", time_out=10, raise_if_not_found=True)
+        self._wait_wipe_entry()
 
     def _gem_day(self):
         return self._period_start("day", self._now_game()).date().isoformat()
@@ -103,9 +115,18 @@ class OutpostDefenseTask(NikkeBaseTask):
         frame = self.frame
         if frame is None:
             return None
-        crop = frame[box.y:box.y + box.height, box.x:box.x + box.width]
-        if not crop.size:
+        pad = box.width // 2
+        strip = frame[box.y:box.y + box.height, max(0, box.x - pad):box.x + box.width + pad]
+        if not strip.size:
             return None
+        dark = cv2.threshold(cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY), 140, 255, cv2.THRESH_BINARY_INV)[1]
+        contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        badges = [x for x, _, w, h in map(cv2.boundingRect, contours)
+                  if 0.85 * box.width <= w <= 1.1 * box.width and h >= 0.9 * box.height]
+        if len(badges) != 1:
+            return None
+        left = badges[0]
+        crop = strip[:, left:left + box.width]
         gray = cv2.cvtColor(cv2.resize(crop, (184, 152), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2GRAY)
         gray = gray[15:-15, 24:-24]
         if int(gray.max()) < 160:
@@ -122,7 +143,8 @@ class OutpostDefenseTask(NikkeBaseTask):
             if len(bars) == 1 and self._has_joined_ones(mask[y:y + h, x:x + w]):
                 return "11"
         digits = cv2.resize(gray[y:y + h, x:x + w], (int(w * 1.6), h), interpolation=cv2.INTER_CUBIC)
-        padded = cv2.copyMakeBorder(digits, 15, 15, 7, 7, cv2.BORDER_CONSTANT, value=int(gray[0, 0]))
+        gap = 10 if w >= 40 else 7
+        padded = cv2.copyMakeBorder(digits, 15, 15, gap, gap, cv2.BORDER_CONSTANT, value=int(gray[0, 0]))
         strip = cv2.cvtColor(np.tile(padded, (1, 3)), cv2.COLOR_GRAY2BGR)
         return self._parse_wipe_count(self.ocr(frame=strip), w)
 
@@ -169,13 +191,16 @@ class OutpostDefenseTask(NikkeBaseTask):
                 self.log_warning("未确认珠宝歼灭剩余次数，本轮未提交付费操作")
                 self.save_failure_screenshot("珠宝歼灭提交前次数")
                 return False
+            gem = self._wipe_action()
+            if gem is None or gem.name != "wipe_out_with_gem":
+                raise WaitFailedException("提交前未确认珠宝歼灭按钮")
             status = self._gem_budget(remaining, reserve=True, day=day)
             if status != "allowed":
                 self._wipe_uncertain = status == "pending"
                 self.log_info("珠宝歼灭已达当日上限。" if status == "limit" else "上次珠宝歼灭结果不明，本轮已跳过。")
                 return False
             self._wipe_uncertain = True
-            self.wait_click_feature("wipe_out_with_gem", time_out=10, raise_if_not_found=True, after_sleep=1)
+            self.click_box(gem, after_sleep=1)
             confirm = self.wait_feature("wipe_out_confirm", time_out=10, raise_if_not_found=True)
             if day != self._gem_day():
                 raise WaitFailedException("游戏日已切换，取消确认")
@@ -196,26 +221,44 @@ class OutpostDefenseTask(NikkeBaseTask):
             raise WaitFailedException("珠宝额度读写失败") from exc
 
     def _wipe_kind(self):
+        action = self._wipe_action()
+        if action is None:
+            return None
+        return {"wipe_out_with_gem": "gem", "wipe_out": "free"}.get(action.name)
+
+    @staticmethod
+    def _wipe_gem_region(button):
+        return Box(button.x + button.width / 16, button.y, button.width * 3 / 16, button.height,
+                   name="wipe_gem_region")
+
+    def _wipe_action(self):
         if self.find_one("wipe_out_confirm") is not None:
             return None
-        if self.find_one("wipe_out_with_gem") is not None:
-            return "gem"
         box = self.get_box_by_name("wipe_out")
         frame = self.frame
-        if frame is None:
+        if frame is None or not self.is_feature_enabled(box, colorfulness_thresh=0.5):
             return None
+        region = self._wipe_gem_region(box)
+        gem = self.find_one("wipe_out_with_gem", box=region)
+        if gem is None:
+            gem = self.find_scaled_template(
+                "wipe_out_with_gem", "assets/template/common/wipe_out_gem.png",
+                ref_width=1964, ref_height=1105, box=region,
+            )
+        if gem is not None:
+            return gem
         price = frame[box.y + box.height // 4:box.y + 3 * box.height // 4,
                       box.x + box.width // 10:box.x + box.width // 3]
-        if not price.size or price.std(axis=(0, 1)).max() > 15 or not self.is_feature_enabled(box):
+        if not price.size or price.std(axis=(0, 1)).max() > 15:
             return None
         if self._wipe_count() != "11":
             return None
-        if self.ocr(box=box, match=re.compile(r"进行歼灭|進行殲滅|Wipe\s*Out|一括掃討|無料|免费|免費|Free", re.I)):
-            return "free"
+        if any(self._WIPE_FREE_LABEL.search(item.name) for item in self._ocr_region_upscaled(box)):
+            return box
         return None
 
     def _open_wipe_out_dialog(self):
-        self.wait_click_feature("outpost_defense_wipe_out", time_out=10, raise_if_not_found=True, after_sleep=1)
+        self.click_box(self._wait_wipe_entry(), raise_if_not_found=True, after_sleep=1)
         state = self._wait_outcome(self._wipe_kind, time_out=5, stable=0.4)
         if state == "free":
             self.click_box("wipe_out", raise_if_not_found=True, after_sleep=1)

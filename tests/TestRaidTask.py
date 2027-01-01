@@ -2,7 +2,7 @@ import datetime
 import os
 import time
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import PropertyMock, call, patch
 
 import numpy as np
 from ok import og
@@ -47,13 +47,15 @@ class TestRaidTaskConfig(_DebugOffTestCase):
         self.task.config["协同作战"] = True
         self.task.config["个人突袭"] = True
     def test_done_keys(self):
-        self.assertEqual({"coop": "day", "solo_raid": "day"}, RaidTask.done_keys)
+        self.assertEqual({"coop": "day", "solo_raid": "day", "raid_rush": "day"}, RaidTask.done_keys)
     def test_name_and_description(self):
         self.assertEqual("Raid", self.task.name)
-        self.assertEqual("执行限时挑战（协同作战/个人突袭）任务", self.task.description)
+        self.assertEqual("执行限时挑战（协同作战/个人突袭/突击狂潮签到）任务", self.task.description)
     def test_default_config(self):
         self.assertTrue(self.task.default_config["协同作战"])
         self.assertTrue(self.task.default_config["个人突袭"])
+        self.assertTrue(self.task.default_config["突击狂潮"])
+        self.assertIn("签到", self.task.config_description["突击狂潮"])
         self.assertIn("协同作战", self.task.config_description)
         self.assertIn("个人突袭", self.task.config_description)
     def test_screens_registered(self):
@@ -162,23 +164,28 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
     def test_later_today_remains_pending_then_runs_only_once(self):
         day = datetime.datetime(2026, 12, 26, 10, tzinfo=game_time.GAME_TZ)
         noon = int(day.timestamp()) + 3 * 3600
-        windows = [self._item(kind, noon, noon + 5 * 3600) for kind in ('CooperationEvent', 'SoloRaid')]
+        end = noon + 5 * 3600
+        status = {'raid': [self._item(kind, noon, end) for kind in ('CooperationEvent', 'SoloRaid')],
+                  'version_event': [self._item('RaidRush', noon, end)]}
         with patch.object(self.task, 'ensure_screen', return_value=True), \
                 patch.object(self.task, 'is_screen', return_value=True), \
                 patch.object(self.task, '_do_coop_flow') as coop, \
                 patch.object(self.task, '_do_solo_raid_flow') as solo, \
+                patch.object(self.task, '_do_raid_rush_flow') as rush, \
                 self.task._collect_issues() as issues:
             for hours, completed in ((0, False), (4, True), (6, True)):
                 current = day + datetime.timedelta(hours=hours)
-                load, refresh = self._gate({'raid': windows}, fetched_at=int(current.timestamp()))
+                load, refresh = self._gate(status, fetched_at=int(current.timestamp()))
                 with self.subTest(hours=hours), load, refresh, \
                         patch.object(time, 'time', return_value=current.timestamp()), \
                         patch.object(self.task, '_now_game', return_value=current):
                     self.task.run()
-                    self.assertEqual([completed, completed], self.task._enabled_completion())
+                    self.assertEqual([completed] * 3, self.task._enabled_completion())
                     self.assertEqual(completed, self.task.is_completed())
                     self.assertEqual(coop.call_count, int(completed))
                     self.assertEqual(solo.call_count, int(completed))
+                    self.assertEqual(rush.call_count, int(completed))
+            rush.assert_called_once_with(require_entry=True)
         self.assertEqual(issues, {})
 
     def test_lobby_unavailable_before_opening_does_not_report_failure(self):
@@ -193,13 +200,14 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
     def test_missing_entry_during_open_window_never_marks_done(self):
         now = int(time.time())
         events = [self._item(kind, now - 60, now + 7200) for kind in ('CooperationEvent', 'SoloRaid')]
-        snapshot = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status={'raid': events})
+        status = {'raid': events, 'version_event': [self._item('RaidRush', now - 60, now + 7200)]}
+        snapshot = event_calendar.CalendarSnapshot(fetched_at=now, events=(), status=status)
         for during_navigation in (snapshot, None):
             def enter(_name, entry, snapshot_at_entry=during_navigation, **kwargs):
                 with patch.object(event_calendar, 'load_snapshot', return_value=snapshot_at_entry):
                     return bool(entry())
 
-            load, refresh = self._gate({'raid': events}, fetched_at=now)
+            load, refresh = self._gate(status, fetched_at=now)
             with self.subTest(expired=during_navigation is None), load, refresh, \
                     patch.object(self.task, 'ensure_screen', side_effect=enter), \
                     patch.object(self.task, '_get_panel_box'), \
@@ -210,8 +218,17 @@ class TestRaidTaskCalendarGate(_DebugOffTestCase):
                     self.task._collect_issues() as issues:
                 self.task._do_coop()
                 self.task._do_solo_raid()
-                self.assertEqual(issues, {"协同作战": "执行失败", "个人突袭": "执行失败"})
-                self.assertEqual(self.task._enabled_completion(), [False, False])
+                self.task._do_raid_rush()
+                self.assertEqual(issues, {"协同作战": "执行失败", "个人突袭": "执行失败", "突击狂潮": "执行失败"})
+                self.assertEqual(self.task._enabled_completion(), [False] * 3)
+
+    def test_raid_rush_closed_skips_entry(self):
+        now = int(time.time())
+        load, refresh = self._gate({'version_event': [self._item('RaidRush', now - 3600, now - 60)]})
+        with load, refresh, patch.object(self.task, '_do_raid_rush_flow') as flow:
+            self.task._do_raid_rush()
+        flow.assert_not_called()
+        self.assertTrue(self.task.is_done('raid_rush'))
 
     def test_coop_runs_when_calendar_open(self):
         now = int(time.time())
@@ -282,6 +299,7 @@ class TestRaidTaskRun(_DebugOffTestCase):
         self.task.clear_done_all()
         self.task.config["协同作战"] = True
         self.task.config["个人突袭"] = True
+        self.task.config["突击狂潮"] = False
 
     def test_completion_follows_enabled_modes_and_day_boundary(self):
         before = datetime.datetime(2026, 12, 20, 4, 59, tzinfo=game_time.GAME_TZ)
@@ -344,10 +362,15 @@ class TestRaidTaskRun(_DebugOffTestCase):
         self.assertFalse(self.task.is_done("coop", "day"))
         self.assertFalse(self.task.is_done("solo_raid", "day"))
     def test_run_executes_in_order(self):
+        self.task.config["突击狂潮"] = True
         order = []
-        with patch.object(self.task, "ensure_screen", return_value=True), patch.object(self.task, "try_step", side_effect=lambda fn, **kw: (fn(), True)[1]), patch.object(self.task, "_do_coop_flow", side_effect=lambda **kw: order.append("coop")), patch.object(self.task, "_do_solo_raid_flow", side_effect=lambda **kw: order.append("solo")):
+        with patch.object(self.task, "ensure_screen", return_value=True), \
+                patch.object(self.task, "_do_coop_flow", side_effect=lambda **kw: order.append("coop")), \
+                patch.object(self.task, "_do_solo_raid_flow", side_effect=lambda **kw: order.append("solo")), \
+                patch.object(self.task, "_do_raid_rush_flow", side_effect=lambda **kw: order.append("rush")) as rush:
             self.task.run()
-        self.assertEqual(["coop", "solo"], order)
+        self.assertEqual(["coop", "solo", "rush"], order)
+        rush.assert_called_once_with(require_entry=False)
 
     def test_stop_during_coop_color_check_skips_ocr_and_later_actions(self):
         stopped = TaskDisabledException()
@@ -704,6 +727,73 @@ class TestRaidTaskSolo(_DebugOffTestCase):
         with patch.object(self.task, "try_step", return_value=False):
             self.task._do_solo_raid()
         self.assertFalse(self.task.is_done("solo_raid", "day"))
+
+class TestRaidRush(_DebugOffTestCase):
+    task_class = RaidTask
+    task: RaidTask
+    config = config
+
+    def setUp(self):
+        super().setUp()
+        _isolate_task_config(self.task, 'RaidTask')
+        self.task.config["协同作战"] = False
+        self.task.config["个人突袭"] = False
+
+    def test_claim_or_skip_then_return_home(self):
+        panel = _fake_box("box_lobby_left_side_panel")
+        claim = _fake_box("全部领取")
+
+        def enter(name, entry, **kwargs):
+            self.assertEqual("raid_rush_page", name)
+            return entry() is not None
+
+        for enabled in (True, False):
+            self.task.clear_done_all()
+            with self.subTest(enabled=enabled), patch.object(self.task, "ensure_screen", side_effect=enter), \
+                    patch.object(self.task, "_get_panel_box", return_value=panel), \
+                    patch.object(self.task, "find_one", return_value=_fake_box("raid_rush")) as find, \
+                    patch.object(self.task, "transition") as transition, \
+                    patch.object(self.task, "wait_until", side_effect=lambda fn, **kwargs: fn()), \
+                    patch.object(self.task, "_find_claim_all", return_value=claim), \
+                    patch.object(self.task, "is_feature_enabled", return_value=enabled), \
+                    patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "close_overlay", return_value=True) as overlay:
+                self.task._do_raid_rush()
+                self.task._do_raid_rush()
+                find.assert_called_once_with("raid_rush", box=panel, use_gray_scale=True)
+                self.assertEqual(transition.call_args_list, [
+                    call("raid_rush_checkin_page", click_feature="raid_rush_checkin", wait_confirm=10, retry_click=0),
+                    call("lobby", click_feature="common_home", wait_confirm=10, retry_click=0),
+                ])
+                if enabled:
+                    click.assert_called_once_with(claim, after_sleep=1)
+                    overlay.assert_called_once()
+                else:
+                    click.assert_not_called()
+                    overlay.assert_not_called()
+                self.assertTrue(self.task.is_completed())
+
+    def test_unconfirmed_claim_or_home_does_not_mark_done(self):
+        claim = _fake_box("全部领取")
+        for case, button, overlay, home in (
+            ("未识别按钮", None, False, True),
+            ("领取未生效", claim, False, True),
+            ("未回大厅", claim, True, WaitFailedException("大厅超时")),
+        ):
+            with self.subTest(case=case), patch.object(self.task, "ensure_screen", return_value=True), \
+                    patch.object(self.task, "transition", side_effect=[True, home]), \
+                    patch.object(self.task, "wait_until", return_value=button), \
+                    patch.object(self.task, "_find_claim_all", return_value=button), \
+                    patch.object(self.task, "is_feature_enabled", return_value=True), \
+                    patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "close_overlay", return_value=overlay), \
+                    patch.object(self.task, "save_failure_screenshot"), patch.object(self.task, "sleep"), \
+                    patch.object(self.task, "_recover_to_lobby", return_value=False) as recover:
+                self.task._do_raid_rush()
+                recover.assert_called_once()
+                self.assertFalse(self.task.is_done("raid_rush"))
+                self.assertEqual(click.call_count, int(button is not None))
+
 
 class TestDailyTaskRaidIntegration(_DebugOffTestCase):
     task_class = RaidTask

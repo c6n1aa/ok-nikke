@@ -80,6 +80,22 @@ class TestDailyLoginRewardPopup(TaskTestCase):
         self.assertTrue(callable(verify))
         self.assertTrue(verify())
 
+    def test_daily_login_dim_gold_returns_instead_of_claiming_again(self):
+        claim = self._box(1157, 959, 66, 24, "すべて")
+        back = self._box(name="common_back")
+        for colorfulness, expected in ((0.739, claim), (0.484, back)):
+            with self.subTest(colorfulness=colorfulness), \
+                    patch.object(self.task, "find_one", return_value=None), \
+                    patch.object(self.task, "_find_daily_login_claim_all", return_value=claim), \
+                    patch.object(self.task, "_find_back_button", return_value=back), \
+                    patch("src.tasks.base._vision.calculate_colorfulness", return_value=colorfulness), \
+                    patch.object(self.task, "click_box") as click, \
+                    patch.object(self.task, "wait_until", return_value=True), \
+                    patch.object(self.task, "close_overlay") as overlay:
+                self.assertTrue(self.task._close_daily_login_popup())
+                click.assert_called_once_with(expected, after_sleep=1)
+                self.assertEqual(expected is claim, overlay.called)
+
     def test_returns_false_when_blank_close_fails(self):
         text = self._box(name='全部领取')
         result, clicked, _, _ = self._run_close(claim_text=text, enabled=False, blank_close=False)

@@ -5,35 +5,41 @@ from ok.task.exceptions import TaskDisabledException, WaitFailedException
 
 from src import event_calendar
 from src.event_calendar import WindowState
+from src.tasks.event._claim import EventClaimMixin
 from src.tasks.NikkeBaseTask import NikkeBaseTask
 
 _SOLO_RAID_RESULT_BLANK_X = 0.7
 _SOLO_RAID_RESULT_BLANK_Y = 0.85
 
-_COOP_EVENT_TYPE = "CooperationEvent"
-_SOLO_RAID_EVENT_TYPE = "SoloRaid"
+RAID_MODES = {
+    "协同作战": ("coop", "CooperationEvent"),
+    "个人突袭": ("solo_raid", "SoloRaid"),
+    "突击狂潮": ("raid_rush", "RaidRush"),
+}
 
 
 def _format_local_time(unix_seconds):
     return datetime.datetime.fromtimestamp(unix_seconds, datetime.UTC).astimezone().strftime('%m-%d %H:%M %z')
 
 
-class RaidTask(NikkeBaseTask):
-    done_keys = {"coop": "day", "solo_raid": "day"}
+class RaidTask(EventClaimMixin, NikkeBaseTask):
+    done_keys = {key: "day" for key, _ in RAID_MODES.values()}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._raid_rounds = 0
         self._raid_pending = False
         self.name = "Raid"
-        self.description = "执行限时挑战（协同作战/个人突袭）任务"
+        self.description = "执行限时挑战（协同作战/个人突袭/突击狂潮签到）任务"
         self.default_config.update({
             "协同作战": True,
             "个人突袭": True,
+            "突击狂潮": True,
         })
         self.config_description.update({
             "协同作战": "自动匹配协同作战-普通难度",
             "个人突袭": "自动执行个人突袭任务",
+            "突击狂潮": "自动领取突击狂潮（Raid Rush）签到奖励",
         })
 
     @staticmethod
@@ -44,7 +50,8 @@ class RaidTask(NikkeBaseTask):
             return WindowState.UNKNOWN
         return snapshot.window_state(event_type, now=now)
 
-    def _run_raid(self, label, key, event_type, flow):
+    def _run_raid(self, label, flow):
+        key, event_type = RAID_MODES[label]
         if not self.config.get(label) or self.is_done(key):
             return
         state = self._raid_window(event_type)
@@ -193,7 +200,7 @@ class RaidTask(NikkeBaseTask):
         self._try_return_to_lobby()
 
     def _do_coop(self):
-        self._run_raid("协同作战", "coop", _COOP_EVENT_TYPE, self._do_coop_flow)
+        self._run_raid("协同作战", self._do_coop_flow)
 
     def _is_solo_raid_option_enabled(self, box_name):
         try:
@@ -316,11 +323,30 @@ class RaidTask(NikkeBaseTask):
         self._try_return_to_lobby()
 
     def _do_solo_raid(self):
-        self._run_raid("个人突袭", "solo_raid", _SOLO_RAID_EVENT_TYPE, self._do_solo_raid_flow)
+        self._run_raid("个人突袭", self._do_solo_raid_flow)
+
+    def _other_claim_all_panel_present(self):
+        return self.is_screen("raid_rush_checkin_page")
+
+    def _do_raid_rush_flow(self, *, require_entry=False):
+        def find_rush_entry():
+            return self._find_panel_entry("raid_rush", self._get_panel_box())
+
+        if not self.ensure_screen("raid_rush_page", entry=find_rush_entry, wait_confirm=10, retry_click=0):
+            if require_entry:
+                raise WaitFailedException("突击狂潮开放期内未找到入口")
+            return
+        self.transition("raid_rush_checkin_page", click_feature="raid_rush_checkin", wait_confirm=10, retry_click=0)
+        if not self._claim_checkin_rewards(colorfulness_thresh=0.4):
+            raise WaitFailedException("未能确认突击狂潮签到奖励领取状态")
+        self.transition("lobby", click_feature="common_home", wait_confirm=10, retry_click=0)
+
+    def _do_raid_rush(self):
+        self._run_raid("突击狂潮", self._do_raid_rush_flow)
 
     def _enabled_completion(self) -> list[bool]:
-        options = (("协同作战", "coop"), ("个人突袭", "solo_raid"))
-        return [self.is_done(key, self.done_keys[key]) for option, key in options if self.config.get(option)]
+        return [self.is_done(key, self.done_keys[key]) for label, (key, _) in RAID_MODES.items()
+                if self.config.get(label)]
 
     def is_completed(self) -> bool:
         checks = self._enabled_completion()
@@ -335,13 +361,13 @@ class RaidTask(NikkeBaseTask):
                 self.ensure_screen("lobby", raise_on_fail=False)
             return
         if not self.ensure_screen("lobby", raise_on_fail=False):
-            modes = (("协同作战", "coop", _COOP_EVENT_TYPE), ("个人突袭", "solo_raid", _SOLO_RAID_EVENT_TYPE))
             if any(self.config.get(label) and not self.is_done(key, self.done_keys[key])
                    and self._raid_window(event_type) in (WindowState.OPEN, WindowState.UNKNOWN)
-                   for label, key, event_type in modes):
+                   for label, (key, event_type) in RAID_MODES.items()):
                 self._report_result("Raid", "执行失败")
                 self.log_error("未能进入游戏大厅，中止讨伐任务。")
             return
         self._do_coop()
         self._do_solo_raid()
+        self._do_raid_rush()
         self.log_info("讨伐任务结束。")

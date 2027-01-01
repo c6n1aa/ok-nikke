@@ -33,6 +33,7 @@
 
 ## 验证与构建
 
+- 新增或修改画面识别、点击定位时，按 `src/config.py` 的 `supported_resolution.resize_to` 逐档做[离线缩放验证](docs/screen-and-recovery.md#多分辨率验证)。当前用 2560×1440 原图和缩放后的 1920×1080、1600×900 截图验证受影响的流程。
 - 测试不得操作真实窗口、抓取实时画面或访问外部服务。用固定输入，`patch.object` 拦截 `wait_for_lobby`、`dismiss_all_popups` 等真实操作并断言参数。被测流程内的 `sleep` 一律模拟，循环用有限的 `side_effect`。
 - 按影响范围运行相关测试，例如 `.\.venv\Scripts\python.exe -m unittest tests.TestShopTask`。不改变行为的机械修改可免测。多文件必须逐文件独立进程，避免框架单例冲突。全量用 `.\run_tests.ps1`。
 - 静态检查用 `.\.venv\Scripts\ruff.exe check .` 和 `.\.venv\Scripts\pyright.exe`。构建入口用 `.\.venv\Scripts\python.exe launcher\build.py`。

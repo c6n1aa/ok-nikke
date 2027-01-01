@@ -509,9 +509,9 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
     def test_pending_gem_survives_interrupted_confirmation_and_clear(self):
         self._isolated_budget()
         with patch.object(self.task, "_remaining", return_value=10), \
-                patch.object(self.task, "wait_click_feature"), \
+                patch.object(self.task, "_wipe_action", return_value=_fake_box("wipe_out_with_gem")), \
                 patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
-                patch.object(self.task, "click_box", side_effect=WaitFailedException("断线")) as click:
+                patch.object(self.task, "click_box", side_effect=[None, WaitFailedException("断线")]) as click:
             with self.assertRaises(WaitFailedException):
                 self.task._submit_gem()
             self.task.clear_done_all()
@@ -520,7 +520,7 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
                 self.assertFalse(self.task._submit_gem())
                 self.assertTrue(self.task._wipe_uncertain)
                 self.assertEqual("limit", self.task._gem_budget(9))
-            self.assertEqual(1, click.call_count)
+            self.assertEqual(["wipe_out_with_gem", "confirm"], [c.args[0].name for c in click.call_args_list])
 
     def test_confirmed_gem_claim_failure_does_not_repeat_payment(self):
         self._isolated_budget()
@@ -530,7 +530,8 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
                 patch.object(self.task, "_click_outpost_defense"), \
                 patch.object(self.task, "_open_wipe_out_dialog", return_value="gem"), \
                 patch.object(self.task, "_remaining", side_effect=[10, 9, 10]), \
-                patch.object(self.task, "wait_click_feature", side_effect=[True, WaitFailedException("领奖"), True]), \
+                patch.object(self.task, "_wipe_action", return_value=_fake_box("wipe_out_with_gem")), \
+                patch.object(self.task, "wait_click_feature", side_effect=[WaitFailedException("领奖"), True]), \
                 patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
                 patch.object(self.task, "click_box") as click, \
                 patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss:
@@ -576,6 +577,24 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
             self.assertEqual("11", self.task._wipe_count())
         ocr.assert_not_called()
 
+    def test_wipe_count_follows_shifted_badge_and_rejects_ambiguous_badges(self):
+        badge = self._joined_wipe_count().copy()
+        frame = np.full((28, 68, 3), 245, dtype=np.uint8)
+        frame[:, 27:61] = badge
+        with patch.object(OutpostDefenseTask, "frame", new_callable=PropertyMock, return_value=frame), \
+                patch.object(self.task, "get_box_by_name", return_value=_fake_box("wipe_out_count", 17, 0, 34, 28)), \
+                patch.object(self.task, "ocr", return_value=[]):
+            self.assertEqual("11", self.task._wipe_count())
+            frame[:, :30] = 64
+            frame[:, 30:32] = 245
+            self.assertIsNone(self.task._wipe_count())
+
+    def test_wipe_entry_ignores_darkened_background(self):
+        icon = np.full((31, 28, 3), 245, dtype=np.uint8)
+        icon[5:18, 8:20] = (245, 150, 20)
+        np.testing.assert_array_equal(self.task._visible_wipe_entry(icon), icon)
+        self.assertFalse(self.task._visible_wipe_entry(icon // 3).any())
+
     def test_joined_eleven_with_bright_border_at_900p(self):
         frame = np.full((24, 29, 3), 64, dtype=np.uint8)
         frame[:, -3:] = 235
@@ -615,13 +634,15 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         with patch.object(OutpostDefenseTask, "frame", new_callable=PropertyMock, return_value=button), \
                 patch.object(self.task, "get_box_by_name", return_value=_fake_box("wipe_out", 0, 0, 160, 32)), \
                 patch.object(self.task, "find_one", return_value=None), \
+                patch.object(self.task, "find_scaled_template", return_value=None), \
                 patch.object(self.task, "_wipe_count", return_value="11"), \
-                patch.object(self.task, "ocr", return_value=[_fake_box("进行歼灭")]):
+                patch.object(self.task, "_ocr_region_upscaled", return_value=[_fake_box("进行歼灭")]):
             self.assertEqual("free", self.task._wipe_kind())
             button[10:22, 24:36] = 255
             self.assertIsNone(self.task._wipe_kind())
 
     def test_free_only_never_submits_paid_wipe(self):
+        entry = _fake_box("outpost_defense_wipe_out")
         for states, expected in [
             (["free", "gem"], ["wipe_out", "box_wipe_out_close"]),
             (["gem"], ["box_wipe_out_close"]),
@@ -629,31 +650,30 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         ]:
             with self.subTest(states=states), \
                     patch.object(self.task, "_wait_outcome", side_effect=states), \
-                    patch.object(self.task, "wait_click_feature") as enter, \
-                    patch.object(self.task, "wait_feature") as wait, \
+                    patch.object(self.task, "wait_feature", return_value=entry) as wait, \
                     patch.object(self.task, "dismiss_all_popups", return_value=True), \
                     patch.object(self.task, "click_box") as click, \
                     patch.object(self.task, "_submit_gem") as submit:
                 if expected:
                     self.task._wipe_out_free()
-                    wait.assert_called_once_with("outpost_defense_wipe_out", time_out=10, raise_if_not_found=True)
                 else:
                     with self.assertRaises(WaitFailedException):
                         self.task._wipe_out_free()
-                    wait.assert_not_called()
-                enter.assert_called_once_with(
-                    "outpost_defense_wipe_out", time_out=10, raise_if_not_found=True, after_sleep=1
-                )
-                calls = [call(name, raise_if_not_found=True, after_sleep=1) for name in expected]
+                probe = call("outpost_defense_wipe_out", horizontal_variance=0.015,
+                             frame_processor=self.task._visible_wipe_entry, time_out=10, raise_if_not_found=True)
+                self.assertEqual([probe] * (2 if expected else 1), wait.call_args_list)
+                calls = [call(name, raise_if_not_found=True, after_sleep=1) for name in [entry, *expected]]
                 self.assertEqual(calls, click.call_args_list)
                 submit.assert_not_called()
 
     def test_unverified_gem_debit_blocks_another_submission(self):
         self._isolated_budget(2)
+        gem = _fake_box("wipe_out_with_gem", 954, 827, 30, 39)
+        confirm = _fake_box("confirm")
         with patch.object(self.task, "_remaining", side_effect=[10, None, 10]), \
-                patch.object(self.task, "wait_click_feature") as submit, \
-                patch.object(self.task, "wait_feature", return_value=_fake_box("confirm")), \
-                patch.object(self.task, "click_box") as confirm, \
+                patch.object(self.task, "_wipe_action", return_value=gem), \
+                patch.object(self.task, "wait_feature", return_value=confirm), \
+                patch.object(self.task, "click_box") as click, \
                 patch.object(self.task, "dismiss_all_popups", return_value=True) as dismiss, \
                 patch.object(self.task, "save_failure_screenshot") as shot:
             self.assertFalse(self.task._submit_gem())
@@ -661,8 +681,7 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
             self.task._wipe_uncertain = False
             self.assertFalse(self.task._submit_gem())
             self.assertTrue(self.task._wipe_uncertain)
-        submit.assert_called_once()
-        confirm.assert_called_once()
+        self.assertEqual([call(gem, after_sleep=1), call(confirm, after_sleep=1)], click.call_args_list)
         dismiss.assert_called_once_with(time_out=10)
         shot.assert_called_once_with("珠宝歼灭提交后次数")
 
@@ -670,11 +689,22 @@ class TestOutpostDefenseTask(_DebugOffTestCase):
         self._isolated_budget()
         with patch.object(self.task, "_remaining", return_value=None), \
                 patch.object(self.task, "save_failure_screenshot") as shot, \
-                patch.object(self.task, "wait_click_feature") as click:
+                patch.object(self.task, "click_box") as click:
             self.assertFalse(self.task._submit_gem())
         click.assert_not_called()
         shot.assert_called_once_with("珠宝歼灭提交前次数")
         self.assertTrue(self.task._wipe_uncertain)
+
+    def test_changed_button_cannot_reserve_or_submit_gems(self):
+        self._isolated_budget()
+        for action in (None, _fake_box("wipe_out")):
+            with self.subTest(action=action), patch.object(self.task, "_remaining", return_value=10), \
+                    patch.object(self.task, "_wipe_action", return_value=action), \
+                    patch.object(self.task, "_gem_budget") as budget, patch.object(self.task, "click_box") as click:
+                with self.assertRaises(WaitFailedException):
+                    self.task._submit_gem()
+                budget.assert_not_called()
+                click.assert_not_called()
 
     def test_config_default(self):
         self.assertEqual(0, self.task.default_config["使用珠宝歼灭次数"])

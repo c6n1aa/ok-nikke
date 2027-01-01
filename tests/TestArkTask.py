@@ -2082,10 +2082,12 @@ class TestArkTaskInterception(_DebugOffTestCase):
         object_box = Box(6, 6, 10, 10, confidence=1, name="box_anomaly_interception_object")
         with patch.object(self.task, "get_box_by_name", return_value=object_box), \
                 patch.object(self.task, "ocr", side_effect=[False, True]) as ocr_mock, \
-                patch.object(self.task, "wait_click_feature") as click_mock:
+                patch.object(self.task, "assert_screen") as check, \
+                patch.object(self.task, "click_relative") as click_mock:
             self.task._match_anomaly_boss()
         self.assertEqual(2, ocr_mock.call_count)
-        assert_called_once_semantic(click_mock, "anomaly_interception_object_selector", raise_if_not_found=True)
+        check.assert_called_once_with("anomaly_interception_page")
+        click_mock.assert_called_once_with(0.593, 0.405, hcenter=True, after_sleep=1)
 
     def test_wait_interception_battle_confirm_and_return(self):
         confirm = Box(7, 7, 10, 10, confidence=1, name="confirm")

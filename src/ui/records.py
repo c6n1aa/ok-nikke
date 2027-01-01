@@ -18,7 +18,7 @@ _LABELS = {
     "recruit": "招募", "bulletin_board": "派遣", "advise": "咨询", "brief_encounter": "突发剧情",
     "tribe_tower": "企业塔", "simulation": "模拟室", "interception": "拦截战", "rookie_arena": "新人竞技场",
     "special_arena": "特殊竞技场", "ranking_reward": "排名奖励", "champion_arena": "冠军竞技场",
-    "coop": "协同作战", "solo_raid": "个人突袭", "event": "活动",
+    "coop": "协同作战", "solo_raid": "个人突袭", "raid_rush": "突击狂潮", "event": "活动",
 }
 _PERIODS = {"day": "今日", "week": "本周", "month": "本月"}
 

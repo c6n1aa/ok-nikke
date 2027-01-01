@@ -40,6 +40,7 @@ _CARENA_RESULT_PROMPT_BOX = (1 / 3, 0.6, 2 / 3, 0.84)
 _ANOMALY_BOSSES = ["克拉肯", "镜像容器", "茵迪维利亚", "过激派", "死神"]
 _ANOMALY_TEAM_OPTIONS = ["1", "2", "3", "4", "5"]
 _ANOMALY_BOSS_MAX_SWITCH = 10
+_ANOMALY_NEXT_HEXAGON = (0.593, 0.405)
 _ANOMALY_TEAM_MAX_ACTIVATE = 5
 
 _SEASON_END_PATTERN = re.compile(r"赛季已结束", re.IGNORECASE)
@@ -381,7 +382,8 @@ class ArkTask(NikkeBaseTask):
         if self._anomaly_boss_matches(pattern):
             return
         for _ in range(_ANOMALY_BOSS_MAX_SWITCH):
-            self.wait_click_feature("anomaly_interception_object_selector", raise_if_not_found=True, after_sleep=1)
+            self.assert_screen("anomaly_interception_page")
+            self.click_relative(*_ANOMALY_NEXT_HEXAGON, hcenter=True, after_sleep=1)
             if self._anomaly_boss_matches(pattern):
                 return
         raise WaitFailedException(f"切换异常个体达到上限，未匹配到 BOSS：{boss}")

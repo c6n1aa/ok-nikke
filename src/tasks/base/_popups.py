@@ -45,6 +45,7 @@ class PopupsMixin:
     _MASK_CLAIM_PATTERN = re.compile("点击领取奖励", re.IGNORECASE)
     _MASK_ANYWHERE_PATTERN = re.compile("点击任意处", re.IGNORECASE)
     _CLICK_TO_PROCEED_PATTERN = re.compile("点击进行", re.IGNORECASE)
+    _REWARD_OVERLAY_PATTERNS = (_MASK_CLAIM_PATTERN, _MASK_ANYWHERE_PATTERN, _CLICK_TO_PROCEED_PATTERN)
 
     def _close_modal_by_click(self, click, verify, attempts=None, time_out=3):
         attempts = self._MODAL_BLANK_CLOSE_ATTEMPTS if attempts is None else attempts
@@ -137,6 +138,30 @@ class PopupsMixin:
             return True
         return False
 
+    def _close_bonus_gacha_popup(self):
+        def gone():
+            return self.find_one("bonus_gacha_popup") is None
+
+        if gone():
+            return False
+        button = self.get_box_by_name("box_bonus_gacha_button")
+
+        def state():
+            if gone():
+                return None
+            return "draw" if self.is_feature_enabled(button, colorfulness_thresh=0.25) else "close"
+
+        action = self._wait_outcome(state, time_out=3, stable=0.5)
+        if action == "close":
+            return self.close_popup_by_blank(gone, raise_on_fail=True)
+        if action != "draw":
+            return False
+        self.click_box(button, after_sleep=1)
+        if not self.close_overlay(keywords=self._REWARD_OVERLAY_PATTERNS, time_out=10):
+            raise WaitFailedException("扭蛋奖励遮罩未关闭")
+        self.log_info("已领取扭蛋奖励。")
+        return True
+
     def _find_daily_login_claim_all(self):
         boxes = self.ocr(box=self.box_of_screen(1 / 3, 0.85, 0.7, 1.0),
                          match=[self._DAILY_LOGIN_CLAIM_ALL_TEXT])
@@ -161,13 +186,10 @@ class PopupsMixin:
             return False
         if self._other_claim_all_panel_present():
             return False
-        if self.is_feature_enabled(self._daily_login_button_box(claim)):
+        if self.is_feature_enabled(self._daily_login_button_box(claim), colorfulness_thresh=0.6):
             self.click_box(claim, after_sleep=1)
             self.log_info("已点击登录奖励全部领取。")
-            self.close_overlay(
-                keywords=(self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN, self._CLICK_TO_PROCEED_PATTERN),
-                time_out=5
-            )
+            self.close_overlay(keywords=self._REWARD_OVERLAY_PATTERNS, time_out=5)
             return True
 
         def verify():
@@ -249,9 +271,7 @@ class PopupsMixin:
         if self._close_notice_popup():
             return True
         try:
-            boxes = self.ocr(x=1 / 3, y=0.6, to_x=2 / 3, to_y=1,
-                             match=[self._MASK_CLAIM_PATTERN, self._MASK_ANYWHERE_PATTERN,
-                                    self._CLICK_TO_PROCEED_PATTERN])
+            boxes = self.ocr(x=1 / 3, y=0.6, to_x=2 / 3, to_y=1, match=list(self._REWARD_OVERLAY_PATTERNS))
         except TaskDisabledException:
             raise
         except Exception as e:
@@ -260,6 +280,8 @@ class PopupsMixin:
         if boxes:
             self.click_box(boxes[0], after_sleep=after_sleep)
             self.log_info("点击遮罩按钮关闭弹窗。")
+            return True
+        if self._close_bonus_gacha_popup():
             return True
         try:
             if self._close_daily_login_popup():

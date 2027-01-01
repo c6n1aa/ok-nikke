@@ -295,7 +295,7 @@ class TestGuiWorkbench(unittest.TestCase):
             counts[key] = len(fields)
             self.daily.back.click()
             self.assertIs(self.host.stackedWidget.currentWidget(), self.tasks)
-        self.assertEqual(list(counts.values()), [3, 1, 0, 6, 3, 6, 18, 2, 7])
+        self.assertEqual(list(counts.values()), [3, 1, 0, 6, 3, 6, 18, 3, 7])
         self.assertEqual(len(self.daily.memberships), 9)
         self.assertFalse(self.tasks.card_widgets)
         self.saved.assert_not_called()
@@ -886,6 +886,26 @@ class TestGuiWorkbench(unittest.TestCase):
         self.assertTrue(button.isVisible())
         self.assertFalse(button.isEnabled())
         self.assertIn("启动执行器", button.toolTip())
+
+    def test_raid_rush_calendar_and_record(self):
+        raid = self.state.tasks["Raid"]
+        raid.config.update({"协同作战": False, "个人突袭": False, "突击狂潮": True})
+        now = 1798720000
+        self.state.snapshot = event_calendar.CalendarSnapshot(
+            fetched_at=now, events=(), status={"version_event": [
+                {"type": "RaidRush", "start_time": "1798686000", "end_time": "1801079999"},
+            ]})
+        calendar = self.home.workbench.calendar
+        with patch.object(event_calendar.time, "time", return_value=now):
+            calendar.refresh()
+            self.assertEqual("待执行", self.state.status("Raid"))
+            self.assertEqual("突击狂潮", self.state.summary("Raid"))
+            _, heading, _, status, _ = calendar.rows[-1]
+            self.assertEqual("突击狂潮", heading.toolTip())
+            self.assertEqual("开放中", status.text())
+        raid.mark_done("raid_rush")
+        self.assertEqual(["突击狂潮"], [r.label for r in current_records(self.state, "Raid")])
+        self.assertEqual("已完成", self.state.status("Raid"))
 
     def test_calendar_elides_on_resize_without_refreshing_events(self):
         self.show(self.home)

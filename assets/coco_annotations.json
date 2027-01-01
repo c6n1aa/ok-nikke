@@ -581,6 +581,30 @@
             "file_name": "images/0.png",
             "width": 2560,
             "height": 1440
+        },
+        {
+            "id": 98,
+            "file_name": "images/1.png",
+            "width": 2560,
+            "height": 1440
+        },
+        {
+            "id": 99,
+            "file_name": "images/6.png",
+            "width": 2560,
+            "height": 1440
+        },
+        {
+            "id": 100,
+            "file_name": "images/5.png",
+            "width": 2560,
+            "height": 1440
+        },
+        {
+            "id": 101,
+            "file_name": "images/13.png",
+            "width": 2560,
+            "height": 1440
         }
     ],
     "annotations": [
@@ -4106,6 +4130,84 @@
             ],
             "area": 572,
             "iscrowd": 0
+        },
+        {
+            "id": 272,
+            "image_id": 98,
+            "category_id": 272,
+            "bbox": [
+                24,
+                470,
+                67,
+                36
+            ],
+            "area": 2412,
+            "iscrowd": 0
+        },
+        {
+            "id": 273,
+            "image_id": 99,
+            "category_id": 273,
+            "bbox": [
+                1134,
+                144,
+                294,
+                84
+            ],
+            "area": 24696,
+            "iscrowd": 0
+        },
+        {
+            "id": 274,
+            "image_id": 99,
+            "category_id": 274,
+            "bbox": [
+                1236,
+                936,
+                88,
+                76
+            ],
+            "area": 6688,
+            "iscrowd": 0
+        },
+        {
+            "id": 275,
+            "image_id": 100,
+            "category_id": 275,
+            "bbox": [
+                1208,
+                152,
+                240,
+                100
+            ],
+            "area": 24000,
+            "iscrowd": 0
+        },
+        {
+            "id": 276,
+            "image_id": 101,
+            "category_id": 276,
+            "bbox": [
+                972,
+                190,
+                272,
+                125
+            ],
+            "area": 34000,
+            "iscrowd": 0
+        },
+        {
+            "id": 277,
+            "image_id": 101,
+            "category_id": 277,
+            "bbox": [
+                1200,
+                965,
+                160,
+                160
+            ],
+            "area": 25600,
+            "iscrowd": 0
         }
     ],
     "categories": [
@@ -5462,6 +5564,36 @@
         {
             "id": 271,
             "name": "conversation_skip",
+            "supercategory": ""
+        },
+        {
+            "id": 272,
+            "name": "raid_rush",
+            "supercategory": ""
+        },
+        {
+            "id": 273,
+            "name": "raid_rush_page",
+            "supercategory": ""
+        },
+        {
+            "id": 274,
+            "name": "raid_rush_checkin",
+            "supercategory": ""
+        },
+        {
+            "id": 275,
+            "name": "raid_rush_checkin_page",
+            "supercategory": ""
+        },
+        {
+            "id": 276,
+            "name": "bonus_gacha_popup",
+            "supercategory": ""
+        },
+        {
+            "id": 277,
+            "name": "box_bonus_gacha_button",
             "supercategory": ""
         }
     ]

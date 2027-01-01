@@ -69,6 +69,9 @@
 | 冠军竞技场 | 冠軍競技場 | Champion Arena | チャンピオンアリーナ |
 | 协同作战 | 協同作戰 | Coordinated Operation | 協同作戦 |
 | 个人突袭 | 單人突擊 | Solo Raid | ソロレイド |
+| 突击狂潮 | 突擊狂潮 | Raid Rush | レイドラッシュ |
+
+突击狂潮的名称参见[台服更新公告](https://nikke.hotcool.tw/News_detail-255)、[英文更新说明](https://nikke.gg/december-31-patch-notes-summary)和[日文 GameWith](https://gamewith.jp/nikke/article/show/597521)。
 
 ### 异常个体
 

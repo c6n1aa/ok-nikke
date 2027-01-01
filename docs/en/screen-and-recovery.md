@@ -127,9 +127,17 @@ The correct unit is the **entry method**: a sub-flow that starts from the lobby 
 
 ## Asset Resolution Baseline (2560x1440)
 
-All template assets use **2560x1440 as the single baseline**: debug screenshots are captured from a 1440p window (debugging templates/OCR against low-resolution shots yields conclusions that diverge from the real environment due to scaling, thresholds, and misread offsets); coco annotations are drawn on 2560x1440 screenshots; small templates under `assets/template/` are cropped from 2560x1440 screenshots (`find_scaled_template` defaults to `ref_width=2560, ref_height=1440`). 1440p is the ceiling of all supported resolutions (1920x1080/1600x900/1280x720) — matching only ever downscales, never upscales, and is the most stable.
+Use **2560×1440** as the baseline for debug screenshots, COCO annotations, and crops under `assets/template/`. The defaults for `find_scaled_template` are `ref_width=2560, ref_height=1440`. Scaling can change template scores and OCR results, so avoid debugging with low-resolution screenshots alone.
 
 Exception: non-1440p assets technically work (coco scales by the source image's own dimensions; `find_scaled_template` accepts `ref_width`/`ref_height`), but the asset's original resolution must be remembered and declared explicitly.
+
+### Testing at multiple resolutions
+
+When adding or changing templates, OCR, button state detection, or click targeting, test offline at every size in `supported_resolution.resize_to` in `src/config.py`. The current minimum is 1600×900.
+
+1. Keep the 2560×1440 game screenshot and scale it directly to 1920×1080 and 1600×900. Resize only the full frame. Let the task scale templates and detection regions for each resolution.
+2. Replay the affected flow with the same screenshots at each size. Check screen detection, button states, and click targets. Cover both enabled and disabled states and verify that disabled buttons receive no clicks.
+3. Record the results for each resolution. Identify any states that lack screenshots and distinguish screenshot replay and mocked actions from live game checks.
 
 ## Tests
 

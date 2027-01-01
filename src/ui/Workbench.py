@@ -174,7 +174,7 @@ class CalendarPanel(Panel):
         heading.addWidget(self.updated)
         self.body.addLayout(heading)
         self.rows = []
-        for key in ("活动", "活动", "Raid", "Raid"):
+        for key in ["活动", "活动"] + ["Raid"] * len(RAID_TYPES):
             row = CardWidget()
             layout = line(row, 6)
             layout.setContentsMargins(12, 7, 6, 7)

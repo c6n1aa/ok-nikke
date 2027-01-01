@@ -1058,14 +1058,24 @@ class TestEventTask(_DebugOffTestCase):
         overlay_mock.assert_called_once()
         back_mock.assert_called_once()
 
+    def test_checkin_without_overlay_requires_disabled_button(self):
+        claim = self._claim_all_box()
+        for after, expected in ((None, False), (True, False), (False, True)):
+            with self.subTest(after=after), patch.object(self.task, 'wait_until', return_value=claim), \
+                    patch.object(self.task, '_find_claim_all', return_value=None if after is None else claim), \
+                    patch.object(self.task, 'is_feature_enabled', side_effect=[True, after]), \
+                    patch.object(self.task, 'click_box') as click, \
+                    patch.object(self.task, 'close_overlay', return_value=False):
+                self.assertEqual(expected, self.task._claim_checkin_rewards())
+                click.assert_called_once_with(claim, after_sleep=1)
+
     def test_flow_checkin_skips_claim_when_button_disabled(self):
         entry = Box(60, 10, 30, 10, confidence=1, name='签到印章')
         claim = self._claim_all_box()
         with patch.object(self.task, '_nav_to_event_main'), \
                 patch.object(self.task, '_entry_box', return_value=entry), \
                 patch.object(self.task, 'click_box') as click_mock, \
-                patch.object(self.task, 'wait_until', return_value=True), \
-                patch.object(self.task, '_find_claim_all', return_value=claim), \
+                patch.object(self.task, 'wait_until', side_effect=[True, claim]), \
                 patch.object(self.task, 'is_feature_enabled', return_value=False), \
                 patch.object(self.task, 'close_overlay', side_effect=AssertionError('无可领不应清遮罩')), \
                 patch.object(self.task, '_ensure_event_menu') as back_mock:

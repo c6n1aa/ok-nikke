@@ -458,6 +458,9 @@ msgstr "Coordinated Operation"
 msgid "个人突袭"
 msgstr "Solo Raid"
 
+msgid "突击狂潮"
+msgstr "Raid Rush"
+
 msgid "今日"
 msgstr "Today"
 
@@ -1439,8 +1442,8 @@ msgid "是否执行方舟（企业塔/模拟室/拦截战/竞技场）。"
 msgstr ""
 "Run Manufacturer Towers, Simulation Room, Interception and Arena in the Ark."
 
-msgid "是否执行限时挑战活动（协同作战/个人突袭）。"
-msgstr "Run Coordinated Operation and Solo Raid when available."
+msgid "是否执行限时挑战活动（协同作战/个人突袭/突击狂潮签到）。"
+msgstr "Run Coordinated Operation and Solo Raid and claim Raid Rush check-in rewards when available."
 
 msgid "是否执行限时活动（签到/剧情/挑战/任务）。"
 msgstr "Run event check-ins, story stages, challenges and missions."
@@ -1546,14 +1549,17 @@ msgid "使用快速咨询代替谈话咨询"
 msgstr "Use Quick Advise instead of conversations."
 
 # GUI · RaidTask
-msgid "执行限时挑战（协同作战/个人突袭）任务"
-msgstr "Run limited-time Coordinated Operations and Solo Raids."
+msgid "执行限时挑战（协同作战/个人突袭/突击狂潮签到）任务"
+msgstr "Run Coordinated Operation and Solo Raid, and check in for Raid Rush."
 
 msgid "自动匹配协同作战-普通难度"
 msgstr "Use automatic matchmaking on Normal difficulty."
 
 msgid "自动执行个人突袭任务"
 msgstr "Run Solo Raid automatically."
+
+msgid "自动领取突击狂潮（Raid Rush）签到奖励"
+msgstr "Automatically claim Raid Rush check-in rewards."
 
 # GUI · RecruitTask
 msgid "活动免费招募/友情点招募/普通招募"
